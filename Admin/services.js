@@ -271,13 +271,19 @@ const getRestaurants = async (req) => {
 };
 
 const getRestaurantOrders = async (req) => {
-  let { entityId, pageNo = 1, pageLimit = 10, searchTerm } = req.query;
+  let { entityId, pageNo = 1, pageLimit = 10, searchTerm, status } = req.query;
 
   pageNo = parseInt(pageNo, 10);
   pageLimit = parseInt(pageLimit, 10);
   const skip = (pageNo - 1) * pageLimit;
 
   const filter = entityId ? { entityId } : {};
+  // ?status=Waiting or ?status=Cancelled,Completed; unknown values are ignored.
+  const statuses = String(status || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => Object.values(ORDER_STATUS).includes(value));
+  if (statuses.length) filter.status = { $in: statuses };
 
   if (searchTerm) {
     const searchRegex = new RegExp(searchTerm, "i");
@@ -331,18 +337,17 @@ const getRestaurantOrders = async (req) => {
 
   const totalOrders = await Order.countDocuments(filter);
 
+  const revenueStatuses = [
+    ORDER_STATUS.COMPLETED,
+    ORDER_STATUS.WAITING,
+    ORDER_STATUS.IN_PROGRESS,
+    ORDER_STATUS.READY,
+  ].filter((value) => !statuses.length || statuses.includes(value));
   const [revenueData] = await Order.aggregate([
     {
       $match: {
         ...filter,
-        status: {
-          $in: [
-            ORDER_STATUS.COMPLETED,
-            ORDER_STATUS.WAITING,
-            ORDER_STATUS.IN_PROGRESS,
-            ORDER_STATUS.READY,
-          ],
-        },
+        status: { $in: revenueStatuses },
       },
     },
     {

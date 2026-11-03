@@ -2742,6 +2742,8 @@ Link a Wallee space to the owner's entity.
 
 **Auth required:** Yes (Admin token)
 
+**Query:** `pageNo`, `pageLimit`, `entityId` (one restaurant), `searchTerm` (order id, item or counter name), `status` (optional: `Waiting`, `In Process`, `Ready`, `Completed`, `Cancelled`, `Payment Processing`, `Payment Failed`; several separated by commas; unknown values are ignored). `totalOrders` and `totalRevenue` follow the filter.
+
 **Success response (200):**
 
 ```json
