@@ -667,6 +667,7 @@ const getEntityOrders = async (req) => {
       counterId,
       searchTerm,
       selectedOrderId,
+      pickupMode,
     },
   } = req;
 
@@ -678,6 +679,14 @@ const getEntityOrders = async (req) => {
 
   if (counterId) {
     query.counterId = counterId;
+  }
+
+  // Countr Plus splits online orders into ASAP and pre-orders (pickup slot);
+  // the counts below follow the same split. Omitted: every order.
+  if (pickupMode === PICKUP_MODES.SLOT) {
+    query.pickupMode = PICKUP_MODES.SLOT;
+  } else if (pickupMode === PICKUP_MODES.ASAP) {
+    query.pickupMode = { $ne: PICKUP_MODES.SLOT };
   }
 
   if (status) {

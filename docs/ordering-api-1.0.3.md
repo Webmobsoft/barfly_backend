@@ -65,7 +65,7 @@ A restaurant is `open` when any of its counters is open.
 
 ## Order board (owner)
 
-`GET /api/orders/board?status=live|ready&counterId=<id>` — owner token only (`403` otherwise), always scoped to the caller's restaurant. `status` defaults to `live` (Waiting + In Process); `ready` = Ready. Omit `counterId` for all counters; a counter of another restaurant → `404` `BOARD_COUNTER_NOT_FOUND`; another `status` → `400` `BOARD_STATUS_INVALID`. Completed / Cancelled tabs keep using `get-entity-orders` (unchanged).
+`GET /api/orders/board?status=live|ready&counterId=<id>` — owner token only (`403` otherwise), always scoped to the caller's restaurant. `status` defaults to `live` (Waiting + In Process); `ready` = Ready. Omit `counterId` for all counters; a counter of another restaurant → `404` `BOARD_COUNTER_NOT_FOUND`; another `status` → `400` `BOARD_STATUS_INVALID`. Completed / Cancelled tabs keep using `get-entity-orders`; its optional `pickupMode=asap|slot` keeps only ASAP orders or only pre-orders, counts included (Countr Plus ASAP / Pre-orders tabs; omitted = every order).
 
 ```json
 { "serverTime": "…", "status": "live", "counterId": null,
