@@ -33,6 +33,7 @@ const {
   editTable,
   getCountersForTableManagement,
   deleteFeedbackQuestions,
+  updateFeedbackQuestions,
   getCounterAndCategory,
   restaurantCancelOrder,
   downloadSalesReport,
@@ -610,6 +611,21 @@ router.post("/add-feedback-questions", async (req, res) => {
     console.error("Error while adding the feedback questions.", error);
     return res.status(STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("OWNER_FEEDBACK_ADD_ERROR", lang),
+    });
+  }
+});
+
+router.post("/update-feedback-questions", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    await updateFeedbackQuestions(req);
+    return res
+      .status(STATUS_CODES.OK)
+      .json({ message: t("OWNER_FEEDBACK_UPDATE_SUCCESS", lang) });
+  } catch (error) {
+    console.error("Error while updating the feedback question.", error);
+    return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
+      message: error.message || t("OWNER_FEEDBACK_UPDATE_ERROR", lang),
     });
   }
 });

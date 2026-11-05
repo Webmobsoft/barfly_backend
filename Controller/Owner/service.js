@@ -3547,6 +3547,20 @@ module.exports.getUsersFeedback = async (req) => {
     });
   }
 
+  // The owner app pre-fills its edit form from these.
+  const questionInfo = new Map(
+    feedbackQuestions.map((q) => [
+      String(q._id),
+      { answerType: q.answerType, comment: q.comment },
+    ])
+  );
+  Object.values(finalStats).forEach((month) => {
+    Object.entries(month).forEach(([id, entry]) => {
+      const info = questionInfo.get(String(id));
+      if (info) Object.assign(entry, info);
+    });
+  });
+
   // console.log({ finalStats });
   // if (finalStats && finalStats[0]) {
   //   const [firstMonthKey, monthStats] = Object.entries(finalStats)[0];
@@ -3762,6 +3776,105 @@ module.exports.deleteFeedbackQuestions = async (req) => {
       topic: `owner_entity_${entityId}`,
     },
   });
+};
+
+module.exports.updateFeedbackQuestions = async (req) => {
+  const { entityId, body } = req;
+  const lang = getLanguageFromRequest(req);
+  const { questionId, question, answerType, comment } = body || {};
+
+  if (!questionId) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("OWNER_FEEDBACK_QUESTION_ID_REQUIRED", lang),
+    });
+  }
+  if (!question || !String(question).trim()) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("OWNER_FEEDBACK_BODY_REQUIRED", lang),
+    });
+  }
+  if (!Array.isArray(answerType)) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("OWNER_FEEDBACK_INVALID_ANSWER_TYPE", lang),
+    });
+  }
+  const invalidAnswers = answerType.filter(
+    (ans) => !ALL_ANSWER_TYPES.includes(ans)
+  );
+  if (invalidAnswers.length > 0) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("OWNER_FEEDBACK_INVALID_ANSWER_VALUES", lang, {
+        values: invalidAnswers.join(", "),
+        allowedValues: ALL_ANSWER_TYPES.join(", "),
+      }),
+    });
+  }
+
+  const existing = await FeedbackQuestions.findOne({ _id: questionId, entityId });
+  if (!existing) {
+    throwError({
+      status: STATUS_CODES.NOT_FOUND,
+      message: t("OWNER_FEEDBACK_QUESTION_NOT_FOUND", lang),
+    });
+  }
+
+  const trimmed = String(question).trim();
+  const duplicate = await FeedbackQuestions.findOne({
+    entityId,
+    question: trimmed,
+    _id: { $ne: existing._id },
+  });
+  if (duplicate) {
+    throwError({
+      status: STATUS_CODES.CONFLICT,
+      message: t("OWNER_FEEDBACK_QUESTION_EXISTS", lang),
+    });
+  }
+
+  // Answers already given keep their meaning only with the same answer type.
+  const sameAnswerType =
+    existing.answerType.length === answerType.length &&
+    existing.answerType.every((value, i) => value === answerType[i]);
+  if (!sameAnswerType) {
+    const answered = await Feedbacks.exists({
+      "answers.questionId": existing._id,
+    });
+    if (answered) {
+      throwError({
+        status: STATUS_CODES.BAD_REQUEST,
+        message: t("OWNER_FEEDBACK_ANSWER_TYPE_LOCKED", lang),
+      });
+    }
+  }
+
+  existing.question = trimmed;
+  existing.answerType = answerType;
+  if (typeof comment === "boolean") existing.comment = comment;
+  await existing.save();
+
+  io.to(entityId.toString()).emit("feedbackQuestionsUpdate", {
+    action: "update",
+    questionId: existing._id.toString(),
+    entityId: entityId.toString(),
+  });
+  sendFirebaseNotification({
+    topic: `owner_entity_${entityId}`,
+    showNotification: false,
+    title: "Feedback Question Updated",
+    body: "A feedback question has been updated.",
+    data: {
+      action: "feedback_update",
+      screen: "feedback_screen",
+      click_action: "FLUTTER_NOTIFICATION_CLICK",
+      topic: `owner_entity_${entityId}`,
+    },
+  });
+
+  return existing;
 };
 
 module.exports.restaurantOpen = async (req) => {
