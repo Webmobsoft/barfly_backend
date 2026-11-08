@@ -42,7 +42,10 @@ const {
   lockCounterForOrder,
   emitOrderUpdated,
 } = require("./orderingService");
-const { withGuestMessageInfo } = require("./messageService");
+const {
+  withGuestMessageInfo,
+  withOwnerMessageInfo,
+} = require("./messageService");
 
 const PICKUP_MODES = { ASAP: "asap", SLOT: "slot" };
 
@@ -806,7 +809,8 @@ const getEntityOrders = async (req) => {
     ]);
 
   return {
-    data,
+    // Chat info per order: the Message button and its unread badge.
+    data: await withOwnerMessageInfo(data),
     orderProcessCount,
     readyOrders,
     completedOrders,

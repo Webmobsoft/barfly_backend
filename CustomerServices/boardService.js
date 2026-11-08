@@ -164,6 +164,9 @@ const getBoard = async (req, lang) => {
       pickupSlotLength: order.pickupSlotLength || null,
       items: (order.items || []).map((item) => toBoardItem(item, itemNames)),
       latestMessage: summary?.latestMessage || null,
+      hasMessages: Boolean(summary?.hasMessages),
+      // Unread guest messages (the Message button badge).
+      unreadMessages: summary?.unread || 0,
       unreadFromGuest: (summary?.unread || 0) > 0,
       // false while the guest wrote first and nobody answered yet.
       restaurantWrote: Boolean(summary?.restaurantWrote),

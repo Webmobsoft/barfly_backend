@@ -130,6 +130,27 @@ const withGuestMessageInfo = async (orders) => {
   });
 };
 
+// Adds hasMessages / unreadMessages (unread guest messages) / latestMessage
+// to orders the restaurant sees. Accepts mongoose documents or plain objects.
+const withOwnerMessageInfo = async (orders) => {
+  const list = (orders || [])
+    .filter(Boolean)
+    .map((order) => (typeof order.toObject === "function" ? order.toObject() : order));
+  const summaries = await getMessageSummaries(
+    list.map((order) => order._id),
+    SENDERS.RESTAURANT,
+  );
+  return list.map((order) => {
+    const summary = summaries.get(String(order._id)) || EMPTY_SUMMARY;
+    return {
+      ...order,
+      hasMessages: summary.hasMessages,
+      unreadMessages: summary.unread,
+      latestMessage: summary.latestMessage,
+    };
+  });
+};
+
 // The order the caller may chat about, or a 404. The owner sees orders of
 // their own restaurant, the guest only their own orders.
 const findOrderForCaller = async (req, lang) => {
@@ -283,6 +304,7 @@ module.exports = {
   MAX_MESSAGE_LENGTH,
   getMessageSummaries,
   withGuestMessageInfo,
+  withOwnerMessageInfo,
   listMessages,
   sendMessage,
   markMessagesRead,
