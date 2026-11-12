@@ -44,7 +44,7 @@ A restaurant is `open` when any of its counters is open.
 - `POST /pause-orders` — `{ counterId?, kind: "15m" | "30m" | "manual" | "today" }`. Without `counterId` every counter is paused.
 - `POST /resume-orders` — `{ counterId? }`.
 - `POST /update-status-of-order`, `restaurant-cancel-order`, `update-offline-status-of-order` — only for the caller's own restaurant.
-- A new counter copies the first counter's opening hours and prep time.
+- A new counter starts without opening hours (closed every day) and the default prep time; it does not copy another counter's hours.
 
 ## Realtime
 

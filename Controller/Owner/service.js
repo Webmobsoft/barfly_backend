@@ -114,14 +114,9 @@ module.exports.createCounter = async (req) => {
     (_, i) => String(Number(tableFrom) + i)
   );
 
-  // A new counter starts with the opening hours of the first counter.
-  const firstCounter = await Counter.findOne(
-    { entityId: req.entityId, status: STATUS.ACTIVE },
-    { openingHours: 1, prepTimeMinutes: 1 }
-  )
-    .sort({ createdAt: 1 })
-    .lean();
-
+  // A new counter starts without opening hours (closed every day) and the
+  // default prep time; the owner sets its own hours. It never copies the
+  // hours of another counter (QA CNTR-41).
   const newCounter = await Counter.create({
     counterName,
     ownerId: req.userId,
@@ -131,16 +126,6 @@ module.exports.createCounter = async (req) => {
     status: STATUS.ACTIVE,
     tableCount: tableNumbers,
     tableSectionName,
-    ...(firstCounter?.openingHours?.length
-      ? {
-          openingHours: firstCounter.openingHours.map((day) => ({
-            day: day.day,
-            enabled: day.enabled,
-            blocks: (day.blocks || []).map(({ _id, ...block }) => block),
-          })),
-          prepTimeMinutes: firstCounter.prepTimeMinutes,
-        }
-      : {}),
   });
 
   const categoryList = await MenuCategory.find({
