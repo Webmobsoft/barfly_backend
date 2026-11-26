@@ -19,3 +19,11 @@ test("distance in km between two points", () => {
   assert.ok(km > 26 && km < 27, String(km));
   assert.equal(distanceKm(zurich, zurich), 0);
 });
+
+test("geocode: a saved 'undefined' / 'null' is left out of the address", () => {
+  assert.equal(
+    addressQuery({ location: "Sector 17", zipcode: "160062", city: "Chandigarh", country: "undefined" }),
+    "Sector 17, 160062 Chandigarh",
+  );
+  assert.equal(addressQuery({ city: "Zürich", country: "null" }), "Zürich");
+});

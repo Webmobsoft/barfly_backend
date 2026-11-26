@@ -9,7 +9,12 @@ const EntityDetails = require("../Models/EntityDetails");
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const USER_AGENT = "countr-backend/1.0 (+https://countr-plus.ch)";
 
-const clean = (value) => (typeof value === "string" ? value.trim() : "");
+// Some older restaurants have the text "undefined" / "null" saved as a value
+// (e.g. country) — treat that as empty, else the lookup finds nothing.
+const clean = (value) => {
+  const text = typeof value === "string" ? value.trim() : "";
+  return /^(undefined|null)$/i.test(text) ? "" : text;
+};
 
 // "Bahnhofstrasse 1, 8001 Zürich, Switzerland"
 const addressQuery = (entity) => {
