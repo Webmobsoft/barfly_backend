@@ -7,6 +7,7 @@ const {
   ORDER_MODES,
   MAX_BLOCKS_PER_DAY,
   DEFAULT_PREP_TIME_MINUTES,
+  SLOT_LENGTH_MINUTES,
 } = require("./counterState");
 
 const MAX_PREP_TIME_MINUTES = 120;
@@ -52,13 +53,25 @@ const normalizeOpeningHours = (input) => {
         errors.push({ key: "HOURS_INVALID_MODE", params: { day } });
       }
 
+      // Only "pre-order only" has a cut-off ("both" takes orders without a
+      // break). It may lie inside the pickup time, but at least one slot
+      // (15 min) before the end, so there is always something to book.
       let orderCutoff = null;
-      if (mode === ORDER_MODES.PREORDER || mode === ORDER_MODES.BOTH) {
+      if (mode === ORDER_MODES.PREORDER) {
         const cutoffMin = parseHHmm(rawBlock?.orderCutoff);
+        const toEnd =
+          fromMin !== null && toMin !== null && toMin <= fromMin
+            ? toMin + 24 * 60
+            : toMin;
         if (cutoffMin === null) {
           errors.push({ key: "HOURS_CUTOFF_REQUIRED", params: { day } });
-        } else if (fromMin !== null && cutoffMin > fromMin) {
-          errors.push({ key: "HOURS_CUTOFF_AFTER_PICKUP", params: { day } });
+        } else if (
+          fromMin !== null &&
+          toEnd !== null &&
+          cutoffMin > fromMin &&
+          cutoffMin > toEnd - SLOT_LENGTH_MINUTES
+        ) {
+          errors.push({ key: "HOURS_CUTOFF_TOO_LATE", params: { day } });
         } else {
           orderCutoff = rawBlock.orderCutoff;
         }

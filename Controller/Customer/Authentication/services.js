@@ -30,11 +30,24 @@ const Order = require("../../../Models/Order");
 const StripePayment = require("../../../Models/Stripe");
 const { t, getLanguageFromRequest } = require("../../../Utils/translator");
 const { io } = require("../../../app");
+const {
+  normalizeCountag,
+  countagFormatError,
+  countagNamePart,
+} = require("../../../Utils/countag");
 
 module.exports.register = async (req) => {
   const lang = getLanguageFromRequest(req);
-  const { email, firstName, lastName, password, dob, countrTag } = req.body;
+  const { email, firstName, lastName, password, dob } = req.body;
   const emailLower = (email || "").trim().toLowerCase();
+  // Same normalisation + format rules as the live check (GET countag-available).
+  const countrTag = normalizeCountag(req.body.countrTag);
+  if (countagFormatError(countrTag)) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("COUNTR_TAG_INVALID", lang),
+    });
+  }
 
   const userExist = await User.findOne({
     email: emailLower,
@@ -180,8 +193,28 @@ module.exports.login = async (req) => {
   return { user, token };
 };
 
+/**
+ * Live Countag check while typing on «Konto erstellen» (design sheet 02).
+ * Returns { countag, available, reason } — reason: null | "TAKEN" | "EMPTY" |
+ * "TOO_LONG" | "INVALID_CHARS". Uses the same rules as `register`.
+ */
+module.exports.isCountagAvailable = async (raw) => {
+  const countag = normalizeCountag(raw);
+  const formatError = countagFormatError(countag);
+  if (formatError) return { countag, available: false, reason: formatError };
+  const taken = await User.exists({ countrTag: countag, status: STATUS.ACTIVE });
+  return {
+    countag,
+    available: !taken,
+    reason: taken ? "TAKEN" : null,
+  };
+};
+
 module.exports.checkAndProvideCountRTag = async (req) => {
-  const { firstName, lastName } = req.query;
+  // Spaces etc. removed so every suggestion passes countagFormatError.
+  const firstName = countagNamePart(req.query.firstName);
+  const lastName = countagNamePart(req.query.lastName);
+  if (!firstName || !lastName) return [];
 
   const isUsernameExists = async (username) => {
     return User.exists({ countrTag: username, status: STATUS.ACTIVE });

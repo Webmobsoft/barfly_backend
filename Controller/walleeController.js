@@ -10,6 +10,7 @@ const {
   checkWalleeAccountStatus,
   getWalleeSpace,
   getWalleePaymentMethodConfigurations,
+  discardAbortedOrder,
 } = require("../CustomerServices/walleeServices");
 const { STATUS_CODES } = require("../Utils/globalConstants");
 const { t, getLanguageFromRequest } = require("../Utils/translator");
@@ -96,6 +97,23 @@ router.post("/create-payment", async (req, res) => {
  *   }
  * }
  */
+/**
+ * Wallee aborted by the guest: discard the guest's own unpaid order.
+ * POST /api/wallee/discard-aborted-order { orderId } → { discarded: bool }
+ */
+router.post("/discard-aborted-order", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    const result = await discardAbortedOrder(req);
+    return res.status(STATUS_CODES.OK).json(result);
+  } catch (error) {
+    console.error("Error while discarding aborted order:", error);
+    return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
+      message: error.message || t("ORDER_CANCEL_ERROR", lang),
+    });
+  }
+});
+
 router.get("/get-payment-status", async (req, res) => {
   const lang = getLanguageFromRequest(req);
   try {

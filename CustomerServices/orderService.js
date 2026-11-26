@@ -35,6 +35,9 @@ const {
   resolveTimezone,
   toCents,
   fromCents,
+  CUSTOMER_CANCELLABLE_STATUSES,
+  CUSTOMER_CANCEL_ERRORS,
+  customerCancelRefusal,
 } = require("../Utils/ordering");
 const {
   getSlotsFor,
@@ -1501,7 +1504,7 @@ const cancelOrder = async (req) => {
     {
       _id: orderId,
       userId: req.userId,
-      status: ORDER_STATUS.WAITING,
+      status: { $in: CUSTOMER_CANCELLABLE_STATUSES },
     },
     { $set: { status: ORDER_STATUS.CANCELLED } },
     { new: false },
@@ -1512,15 +1515,17 @@ const cancelOrder = async (req) => {
   });
 
   if (!order) {
-    const started = await Order.exists({
-      _id: orderId,
-      userId: req.userId,
-      status: { $in: [ORDER_STATUS.IN_PROGRESS, ORDER_STATUS.READY] },
-    });
+    // Refused: tell the guest why (Utils/ordering/customerCancel.js).
+    const current = await Order.findOne(
+      { _id: orderId, userId: req.userId },
+      { status: 1 },
+    ).lean();
+    const code =
+      customerCancelRefusal(current?.status) || CUSTOMER_CANCEL_ERRORS.NOT_FOUND;
     throwError({
       status: STATUS_CODES.NOT_ACCEPTABLE,
-      message: t(started ? "ORDER_CANCEL_TOO_LATE" : "ORDER_NOT_FOUND", lang),
-      ...(started ? { code: "ORDER_CANCEL_TOO_LATE" } : {}),
+      message: t(code, lang),
+      ...(code === CUSTOMER_CANCEL_ERRORS.TOO_LATE ? { code } : {}),
     });
   }
 

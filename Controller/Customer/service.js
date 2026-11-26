@@ -59,14 +59,22 @@ const { io } = require("../../app");
 const { t, getLanguageFromRequest } = require("../../Utils/translator");
 const verifyToken = require("../../Utils/verifyToken");
 const UserAppFeedback = require("../../Models/UserAppFeedback");
+const { distanceKm } = require("../../Utils/geocode");
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Restaurant list for the guest home screen. "ongoing" = guests can order
-// right now (ASAP or pre-order); everything else is listed after it, the
-// soonest opening first (compareForGuestList). Each
-// entity carries `orderingState` for its card pill (open, opens at, paused).
-// The two keys keep their pre-1.0.3 names so older builds still read them.
+// Restaurant list for the guest app.
+//
+// 1.0.3 design ("Entdecken"): `entities` is one list, nearest first when the
+// app sends the guest's position (`lat`, `lng`), restaurants without known
+// coordinates after them; without a position it is alphabetical. The search
+// field ("Ort oder Gericht suchen") finds restaurants by name, city or a dish
+// on their menu; a dish match carries `matchedDish` for the card.
+//
+// Older builds read `ongoingEventEntities` (guests can order right now) and
+// `remainingEntities` (the soonest opening first, compareForGuestList); they
+// keep their pre-1.0.3 names and order. Each entity carries `orderingState`
+// for its card pill.
 module.exports.getEntities = async (req) => {
   const {
     limit = 30,
@@ -74,6 +82,8 @@ module.exports.getEntities = async (req) => {
     searchTerm,
     isNewlyAdded,
     isPopular,
+    lat,
+    lng,
   } = req.query;
   const token = req.headers["token"];
   if (token != null && typeof token === "string" && token.trim().length > 0) {
@@ -100,8 +110,34 @@ module.exports.getEntities = async (req) => {
     fortyEightHoursago.setHours(fortyEightHoursago.getHours() - 48);
     query.createdAt = { $gte: fortyEightHoursago };
   }
-  if (searchTerm) {
-    query.entityName = { $regex: escapeRegex(searchTerm), $options: "i" };
+
+  const term = typeof searchTerm === "string" ? searchTerm.trim() : "";
+  const termRegex = term ? new RegExp(escapeRegex(term), "i") : null;
+  // First matching dish per restaurant (recommended and menu order first).
+  const dishMatches = new Map();
+  if (termRegex) {
+    const items = await ItemDetails.find(
+      { itemName: termRegex, inStock: { $ne: false } },
+      { entityId: 1, itemName: 1, price: 1, currency: 1 },
+    )
+      .sort({ isRecommended: -1, sortIndex: 1, _id: 1 })
+      .limit(500)
+      .lean();
+    items.forEach((item) => {
+      const key = item.entityId ? String(item.entityId) : null;
+      if (key && !dishMatches.has(key)) {
+        dishMatches.set(key, {
+          name: item.itemName,
+          price: item.price ?? null,
+          currency: item.currency || null,
+        });
+      }
+    });
+    query.$or = [
+      { entityName: termRegex },
+      { city: termRegex },
+      { _id: { $in: [...dishMatches.keys()].map((id) => new ObjectId(id)) } },
+    ];
   }
 
   const entities = await EntityDetails.find(query, {
@@ -111,35 +147,69 @@ module.exports.getEntities = async (req) => {
     street: 1,
     image: 1,
     views: 1,
+    geo: 1,
   })
     .sort(isPopular ? { views: -1, _id: -1 } : { _id: -1 })
     .lean();
 
   const states = await getEntityStates(entities.map((entity) => entity._id));
 
-  const decorated = entities.map((entity) => ({
-    ...entity,
-    image: entity.image ? generatePresignedUrl(entity.image) : entity.image,
-    isFavouriteEntity: favouritesIdsSet.has(entity._id.toString()),
-    orderingState: serializeState(states.get(entity._id.toString())),
-  }));
+  const here =
+    Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat !== "" && lng !== ""
+      ? { lat: Number(lat), lng: Number(lng) }
+      : null;
+
+  const decorated = entities.map(({ geo, ...entity }) => {
+    const key = entity._id.toString();
+    const known = Number.isFinite(geo?.lat) && Number.isFinite(geo?.lng);
+    const nameOrCity =
+      termRegex &&
+      (termRegex.test(entity.entityName || "") || termRegex.test(entity.city || ""));
+    return {
+      ...entity,
+      image: entity.image ? generatePresignedUrl(entity.image) : entity.image,
+      isFavouriteEntity: favouritesIdsSet.has(key),
+      orderingState: serializeState(states.get(key)),
+      distanceKm:
+        here && known ? Math.round(distanceKm(here, geo) * 10) / 10 : null,
+      // Only when the restaurant was found through a dish.
+      matchedDish: termRegex && !nameOrCity ? dishMatches.get(key) || null : null,
+    };
+  });
 
   const onlyFavourites = req.query.isFavouriteEntities == "true";
   const visible = onlyFavourites
     ? decorated.filter((entity) => entity.isFavouriteEntity)
     : decorated;
 
+  const start = Number(skip) || 0;
+  const pageSize = Number(limit) || 30;
+
+  const byName = (a, b) =>
+    (a.entityName || "").localeCompare(b.entityName || "", "de", {
+      sensitivity: "base",
+    });
+  const nearestFirst = [...visible].sort((a, b) => {
+    if (a.distanceKm != null && b.distanceKm != null) {
+      return a.distanceKm - b.distanceKm || byName(a, b);
+    }
+    if (a.distanceKm != null) return -1;
+    if (b.distanceKm != null) return 1;
+    return byName(a, b);
+  });
+
   const orderableNow = (entity) =>
     entity.orderingState.state === COUNTER_STATES.OPEN ||
     entity.orderingState.state === COUNTER_STATES.PREORDER;
 
-  visible.sort((a, b) => compareForGuestList(a.orderingState, b.orderingState));
-
-  const start = Number(skip) || 0;
-  const remaining = visible.filter((entity) => !orderableNow(entity));
+  const legacy = [...visible].sort((a, b) =>
+    compareForGuestList(a.orderingState, b.orderingState),
+  );
+  const remaining = legacy.filter((entity) => !orderableNow(entity));
   return {
-    ongoingEventEntities: visible.filter(orderableNow),
-    remainingEntities: remaining.slice(start, start + (Number(limit) || 30)),
+    entities: nearestFirst.slice(start, start + pageSize),
+    ongoingEventEntities: legacy.filter(orderableNow),
+    remainingEntities: remaining.slice(start, start + pageSize),
   };
 };
 

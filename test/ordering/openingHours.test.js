@@ -32,37 +32,29 @@ test("a valid grid passes and is normalised to 7 days", () => {
   assert.equal(result.value[6].enabled, false);
 });
 
-test("pre-order and both need a cut-off at or before pickup start", () => {
+test("only pre-order has a cut-off; it may lie inside the pickup time", () => {
+  const grid = (block) =>
+    normalizeOpeningHours([{ day: 1, enabled: true, blocks: [block] }]);
+  const lunch = { pickupFrom: "11:30", pickupTo: "13:30" };
+
+  // "Both" takes orders without a break: no cut-off, an old one is dropped.
+  const both = grid({ ...lunch, mode: "both", orderCutoff: "11:00" });
+  assert.deepEqual(keys(both), []);
+  assert.equal(both.value[1].blocks[0].orderCutoff, null);
+
+  assert.deepEqual(keys(grid({ ...lunch, mode: "preorder" })), [
+    "HOURS_CUTOFF_REQUIRED",
+  ]);
+  // Inside the pickup time, up to one slot (15 min) before the end.
+  assert.deepEqual(keys(grid({ ...lunch, mode: "preorder", orderCutoff: "12:00" })), []);
+  assert.deepEqual(keys(grid({ ...lunch, mode: "preorder", orderCutoff: "13:15" })), []);
+  assert.deepEqual(keys(grid({ ...lunch, mode: "preorder", orderCutoff: "13:20" })), [
+    "HOURS_CUTOFF_TOO_LATE",
+  ]);
+  // A block past midnight: 22:00-02:00 accepts a cut-off at 23:30.
   assert.deepEqual(
-    keys(
-      normalizeOpeningHours([
-        {
-          day: 1,
-          enabled: true,
-          blocks: [{ pickupFrom: "11:30", pickupTo: "13:30", mode: "both" }],
-        },
-      ]),
-    ),
-    ["HOURS_CUTOFF_REQUIRED"],
-  );
-  assert.deepEqual(
-    keys(
-      normalizeOpeningHours([
-        {
-          day: 1,
-          enabled: true,
-          blocks: [
-            {
-              pickupFrom: "11:30",
-              pickupTo: "13:30",
-              mode: "preorder",
-              orderCutoff: "12:00",
-            },
-          ],
-        },
-      ]),
-    ),
-    ["HOURS_CUTOFF_AFTER_PICKUP"],
+    keys(grid({ pickupFrom: "22:00", pickupTo: "02:00", mode: "preorder", orderCutoff: "23:30" })),
+    [],
   );
 });
 

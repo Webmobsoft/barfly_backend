@@ -7,6 +7,7 @@ const {
   countRTag,
   logoutUser,
   checkAndProvideCountRTag,
+  isCountagAvailable,
   deleteAccount,
   sendEmailOtp,
   resetPassword,
@@ -74,6 +75,22 @@ router.get("/check-and-generate-countR-tag", async (req, res) => {
   } catch (error) {
     console.error("Error while generated CountR-Tag: ", error);
 
+    return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
+      message: error.message || t("COUNTR_TAG_GENERATE_ERROR", lang),
+    });
+  }
+});
+
+// Public live check for the Countag field (design sheet 02), e.g.
+// GET /api/customer/auth/countag-available?countag=jez
+// -> { countag: "@jez", available: true, reason: null }
+router.get("/countag-available", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    const result = await isCountagAvailable(req.query.countag);
+    return res.status(STATUS_CODES.OK).json(result);
+  } catch (error) {
+    console.error("Error while checking Countag availability: ", error);
     return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("COUNTR_TAG_GENERATE_ERROR", lang),
     });

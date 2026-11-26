@@ -5,6 +5,7 @@ const {
   generateOTP,
   sendFirebaseNotification,
 } = require("../../../Utils/commonFunction");
+const { refreshEntityGeo } = require("../../../Utils/geocode");
 const crypto = require("crypto");
 const { isValidTimezone } = require("../../../Utils/ordering");
 const OtpSession = require("../../../Models/sessions");
@@ -230,6 +231,9 @@ module.exports.register = async (req) => {
       message: err.message || t("OWNER_REGISTER_ERROR", lang),
     });
   }
+
+  // Coordinates for "nearest first" in the guest app (does not block).
+  refreshEntityGeo(entityDetails._id);
 
   await NotificationSettings.create({
     userId: userDetails._id,

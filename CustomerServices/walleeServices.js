@@ -8,6 +8,7 @@ const {
   AccountsService,
   AccountScope,
   PaymentMethodConfigurationsService,
+  RefundsService,
 } = require("wallee");
 
 const wallee = require("wallee");
@@ -18,6 +19,13 @@ const Event = require("../Models/Event");
 const EntityDetails = require("../Models/EntityDetails");
 const Commission = require("../Models/Commission");
 const Order = require("../Models/Order");
+const Sequence = require("../Models/Sequence");
+const Discount = require("../Models/Discount");
+const {
+  canDiscardAbortedOrder,
+  discardedPaymentAction,
+} = require("../Utils/ordering/paymentAbort");
+const DiscardedPayment = require("../Models/DiscardedPayment");
 const { ORDER_STATUS } = require("../Utils/globalConstants");
 const { t, getLanguageFromRequest } = require("../Utils/translator");
 const { getIo } = require("../Utils/socket");
@@ -46,6 +54,7 @@ const applicationUsersService = new ApplicationUsersService(config);
 const accountsService = new AccountsService(config);
 const paymentMethodConfigurationsService =
   new PaymentMethodConfigurationsService(config);
+const refundsService = new RefundsService(config);
 
 // Helper function to parse error response
 const parseWalleeError = async (error) => {
@@ -440,6 +449,68 @@ const getWalleeTransactionStatus = async (req) => {
  * Handle Wallee webhook for transaction state changes
  */
 
+/**
+ * Gives back the money of a transaction whose order was discarded (see
+ * Models/DiscardedPayment.js): void while only AUTHORIZED, refund once
+ * captured. Safe to call for every webhook of that transaction — it does
+ * nothing once settled, and the refund's externalId makes Wallee treat a
+ * repeated call as the same refund. A failure stays "open" with the error,
+ * so the next webhook (e.g. COMPLETED → FULFILL) tries again.
+ */
+const settleDiscardedPayment = async (discarded, transaction, space) => {
+  const current = discarded.status || "open";
+  if (current !== "open") {
+    return { settled: current, alreadySettled: true };
+  }
+  const action = discardedPaymentAction(transaction.state);
+  if (!action) return { settled: null };
+  const label = `Discarded order ${discarded.orderId} txn=${transaction.id}`;
+  try {
+    if (action === "void") {
+      await transactionsService.postPaymentTransactionsIdVoidOnline({
+        space,
+        id: Number(transaction.id),
+      });
+    } else {
+      const amount = Number(
+        transaction.completedAmount ?? transaction.authorizationAmount,
+      );
+      await refundsService.postPaymentRefunds({
+        space,
+        refundCreate: {
+          transaction: Number(transaction.id),
+          amount,
+          externalId: `discarded-${discarded.orderId}`,
+          merchantReference: `Discarded order ${discarded.orderId}`,
+          type: "MERCHANT_INITIATED_ONLINE",
+        },
+      });
+    }
+    const status = action === "void" ? "voided" : "refunded";
+    // No commission on money that went back.
+    await Commission.updateOne(
+      { walleeTransactionId: transaction.id },
+      { $set: { status: "CANCELLED" } },
+    );
+    await DiscardedPayment.updateOne(
+      { _id: discarded._id },
+      { $set: { status, settledAt: new Date() }, $unset: { lastError: 1 } },
+    );
+    console.log(`${label}: paid after abort -> ${status}`);
+    return { settled: status };
+  } catch (error) {
+    const parsed = await parseWalleeError(error).catch(() => null);
+    const message =
+      parsed?.message || error?.message || "unknown Wallee error";
+    await DiscardedPayment.updateOne(
+      { _id: discarded._id },
+      { $set: { lastError: `${action}: ${message}` } },
+    );
+    console.error(`${label}: ${action} failed (will retry on next webhook):`, message);
+    return { settled: null, error: message };
+  }
+};
+
 const handleWalleeWebhook = async (req) => {
   const lang = getLanguageFromRequest(req);
 
@@ -578,6 +649,21 @@ const handleWalleeWebhook = async (req) => {
       case "FULFILL":
       case "COMPLETED":
       case "AUTHORIZED": {
+        // The guest aborted and the order was discarded, yet the payment
+        // went through: no order, no commission — give the money back.
+        if (orderId) {
+          const discarded = await DiscardedPayment.findOne({
+            orderId: String(orderId),
+          }).lean();
+          if (discarded) {
+            const result = await settleDiscardedPayment(
+              discarded,
+              transaction,
+              transactionSpaceIdNumber,
+            );
+            return { received: true, discardedOrder: true, ...result };
+          }
+        }
         // Commission tracking
         if (
           platformCommission &&
@@ -647,41 +733,49 @@ const handleWalleeWebhook = async (req) => {
         // Order update + notifications
         if (orderId) {
           try {
-            const order = await Order.findOne({
-              _id: new mongoose.Types.ObjectId(orderId),
-              status: ORDER_STATUS.PAYMENT_PROCESSING,
-            });
+            const paymentMethod =
+              transaction.paymentConnectorConfiguration
+                ?.paymentMethodConfiguration?.name ||
+              transaction.paymentConnectorConfiguration?.name ||
+              null;
+
+            // One atomic step: an abort discarding the order at the same
+            // moment either wins (then no order is announced and the money
+            // goes back below) or loses (then the order is paid as usual).
+            const order = await Order.findOneAndUpdate(
+              {
+                _id: new mongoose.Types.ObjectId(orderId),
+                status: ORDER_STATUS.PAYMENT_PROCESSING,
+              },
+              {
+                $set: {
+                  status: ORDER_STATUS.WAITING,
+                  ...(paymentMethod && { paymentMethod }),
+                },
+              },
+              { new: true },
+            );
             const orders = order ? [order] : [];
 
+            if (!order) {
+              const discarded = await DiscardedPayment.findOne({
+                orderId: String(orderId),
+              }).lean();
+              if (discarded) {
+                await settleDiscardedPayment(
+                  discarded,
+                  transaction,
+                  transactionSpaceIdNumber,
+                );
+              }
+            }
+
             if (orders.length > 0) {
-              const paymentMethod =
-                transaction.paymentConnectorConfiguration
-                  ?.paymentMethodConfiguration?.name ||
-                transaction.paymentConnectorConfiguration?.name ||
-                null;
-
-              await Order.updateOne(
-                {
-                  _id: new mongoose.Types.ObjectId(orderId),
-                  status: ORDER_STATUS.PAYMENT_PROCESSING,
-                },
-                {
-                  $set: {
-                    status: ORDER_STATUS.WAITING,
-                    ...(paymentMethod && { paymentMethod }),
-                  },
-                }
-              );
-
               console.log(
                 `Webhook: order ${orderId} -> WAITING${
                   paymentMethod ? ` via ${paymentMethod}` : ""
                 }`
               );
-
-              orders.forEach((o) => {
-                o.status = ORDER_STATUS.WAITING;
-              });
 
               for (const order of orders) {
                 getIo()
@@ -1534,7 +1628,97 @@ const getWalleePaymentMethodConfigurations = async (req) => {
   }
 };
 
+/**
+ * Wallee aborted by the guest (1.0.3): the guest closed Wallee's payment
+ * method selection. The unpaid order was created before Wallee opened (it
+ * carries the amount Wallee charges), so it is removed again: no ticket, no
+ * "Payment Processing" order in the guest's list. Only the guest's own order,
+ * and only while Wallee proves nothing was paid (see canDiscardAbortedOrder).
+ * Idempotent: an order that is already gone or settled is left alone.
+ * POST /api/wallee/discard-aborted-order { orderId } → { discarded }
+ */
+const discardAbortedOrder = async (req) => {
+  const { userId, body: { orderId } = {} } = req;
+  if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {
+    return { discarded: false, reason: "ORDER_NOT_FOUND" };
+  }
+  const order = await Order.findOne(
+    { _id: orderId, userId },
+    { status: 1, walleeTransactionId: 1, entityId: 1, tokenNumber: 1, couponCode: 1 },
+  ).lean();
+  if (!order) return { discarded: false, reason: "ORDER_NOT_FOUND" };
+
+  const hasTransaction = Boolean(order.walleeTransactionId);
+  let walleeState = null;
+  if (hasTransaction && order.status === ORDER_STATUS.PAYMENT_PROCESSING) {
+    try {
+      const status = await getWalleeTransactionStatus({
+        ...req,
+        query: { transactionId: order.walleeTransactionId, orderId: String(order._id) },
+      });
+      walleeState = status?.state || null;
+    } catch (err) {
+      console.error(`Abort: Wallee state lookup failed for order ${orderId}:`, err?.message || err);
+    }
+  }
+  if (!canDiscardAbortedOrder({ orderStatus: order.status, hasTransaction, walleeState })) {
+    return { discarded: false, reason: "NOT_DISCARDABLE", state: walleeState, status: order.status };
+  }
+
+  const session = await mongoose.startSession();
+  let discarded = false;
+  try {
+    await session.withTransaction(async () => {
+      discarded = false;
+      // Status in the filter: a webhook settling the order in the meantime wins.
+      const res = await Order.deleteOne(
+        { _id: order._id, userId, status: ORDER_STATUS.PAYMENT_PROCESSING },
+        { session },
+      );
+      if (!res.deletedCount) return;
+      discarded = true;
+      // Give the ticket number back when no later order has taken one, so
+      // the venue's numbers stay without a gap.
+      await Sequence.updateOne(
+        { key: `order:${order.entityId}`, value: order.tokenNumber },
+        { $inc: { value: -1 } },
+        { session },
+      );
+      // Remember the transaction: should Wallee still complete it, the
+      // webhook gives the money back (settleDiscardedPayment).
+      if (hasTransaction) {
+        await DiscardedPayment.updateOne(
+          { orderId: String(order._id) },
+          {
+            $setOnInsert: {
+              orderId: String(order._id),
+              walleeTransactionId: Number(order.walleeTransactionId),
+              entityId: order.entityId,
+              userId,
+              // Explicit: an upsert does not apply schema defaults.
+              status: "open",
+            },
+          },
+          { upsert: true, session },
+        );
+      }
+      if (order.couponCode) {
+        await Discount.updateOne(
+          { code: order.couponCode, usedCount: { $gt: 0 } },
+          { $inc: { usedCount: -1 } },
+          { session },
+        );
+      }
+    });
+  } finally {
+    session.endSession();
+  }
+  console.log(`Abort: order ${orderId} ${discarded ? "discarded" : "already settled"} (wallee ${walleeState || "none"})`);
+  return { discarded };
+};
+
 module.exports = {
+  discardAbortedOrder,
   createWalleeTransaction,
   getWalleeTransactionStatus,
   handleWalleeWebhook,

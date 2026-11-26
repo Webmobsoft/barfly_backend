@@ -26,6 +26,7 @@ const MESSAGE_ERRORS = {
   ORDER_NOT_FOUND: "MESSAGE_ORDER_NOT_FOUND",
   CHAT_CLOSED: "MESSAGE_CHAT_CLOSED",
   TEXT_INVALID: "MESSAGE_TEXT_INVALID",
+  GUEST_CANNOT_START: "MESSAGE_GUEST_CANNOT_START",
 };
 
 const fail = (status, code, lang, data) =>
@@ -179,11 +180,17 @@ const listMessages = async (req, lang) => {
     .sort({ createdAt: 1, _id: 1 })
     .lean();
   const chatOpen = OPEN_STATUSES.includes(order.status);
+  // Same rule as sendMessage: a guest can only reply once the venue wrote
+  // (MESSAGE_GUEST_CANNOT_START), so the app does not offer an input that
+  // the send endpoint would refuse.
+  const mayWrite =
+    sender !== SENDERS.GUEST ||
+    messages.some((message) => message.sender === SENDERS.RESTAURANT);
   return {
     orderId: order._id,
     status: order.status,
     chatOpen,
-    canSend: chatOpen,
+    canSend: chatOpen && mayWrite,
     messages: messages.map(toMessage),
   };
 };
@@ -254,6 +261,17 @@ const sendMessage = async (req, lang) => {
   const text = normalizeText(req.body?.text, lang);
   if (!OPEN_STATUSES.includes(order.status)) {
     fail(STATUS_CODES.BAD_REQUEST, MESSAGE_ERRORS.CHAT_CLOSED, lang);
+  }
+  // Only the venue starts a chat; the guest can answer once it has written
+  // (client feedback Nov 2026, against spam from the guest side).
+  if (sender === SENDERS.GUEST) {
+    const venueWrote = await OrderMessage.exists({
+      orderId: order._id,
+      sender: SENDERS.RESTAURANT,
+    });
+    if (!venueWrote) {
+      fail(STATUS_CODES.BAD_REQUEST, MESSAGE_ERRORS.GUEST_CANNOT_START, lang);
+    }
   }
 
   const created = await OrderMessage.create({

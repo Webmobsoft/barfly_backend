@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { refreshEntityGeo } = require("../../Utils/geocode");
 const bcrypt = require("bcrypt");
 const Event = require("../../Models/Event");
 const InsiderElement = require("../../Models/MenuCategory");
@@ -2586,6 +2587,8 @@ module.exports.editBusinessDetails = async (req) => {
   // await EntityDetails.updateOne({ _id: entityId }, updateEntityFields);
   if (Object.keys(updateEntityFields).length) {
     await EntityDetails.updateOne({ _id: entityId }, updateEntityFields);
+    // The address changed: new coordinates for "nearest first" (no wait).
+    if (location || zipcode || country) refreshEntityGeo(entityId);
     io.to(entityId.toString()).emit("entityDetailsUpdated", updateEntityFields);
     sendFirebaseNotification({
       topic: `owner_entity_${entityId}`,

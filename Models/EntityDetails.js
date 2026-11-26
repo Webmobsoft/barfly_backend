@@ -32,6 +32,15 @@ const entityDetailsSchema = new Schema(
     blockUnblockDate: { type: Date },
     // IANA timezone the opening hours are written in.
     timezone: { type: String, default: "Europe/Zurich" },
+    // Coordinates of the address, for "nearest first" in the guest app.
+    // Filled from the address by Utils/geocode.js; `query` is the address
+    // they were looked up for (empty lat/lng when it was not found).
+    geo: {
+      lat: { type: Number },
+      lng: { type: Number },
+      query: { type: String },
+      at: { type: Date },
+    },
   },
   { timestamps: true }
 );

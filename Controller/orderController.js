@@ -311,9 +311,11 @@ router.post("/cancel-order", async (req, res) => {
       .status(STATUS_CODES.OK)
       .json({ message: t("ORDER_CANCEL_SUCCESS", lang) });
   } catch (error) {
-    console.error("Error while cancelling the order", error);
+    if (!error.code) console.error("Error while cancelling the order", error);
     return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("ORDER_CANCEL_ERROR", lang),
+      // ORDER_CANCEL_TOO_LATE: the counter already started the order.
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 });

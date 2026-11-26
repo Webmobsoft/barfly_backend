@@ -5,4 +5,5 @@ module.exports = {
   ...require("./openingHours"),
   ...require("./pricing"),
   ...require("./board"),
+  ...require("./customerCancel"),
 };

@@ -70,8 +70,12 @@ const buildBlockInstance = (block, localDate, timezone, prepMinutes) => {
         : null
       : null;
 
+  // When guests can book a pickup slot. Which slots they get is decided
+  // later: only those starting at least the prep time from now.
   const slotWindows = [];
-  if (block.mode === ORDER_MODES.PREORDER || block.mode === ORDER_MODES.BOTH) {
+  if (block.mode === ORDER_MODES.PREORDER) {
+    // The cut-off may lie inside the pickup time, so guests keep
+    // pre-ordering later slots while the counter already hands out orders.
     const cutoffMin = parseHHmm(block.orderCutoff);
     const cutoffAt =
       cutoffMin === null
@@ -80,9 +84,12 @@ const buildBlockInstance = (block, localDate, timezone, prepMinutes) => {
     if (cutoffAt > dayStart) {
       slotWindows.push({ start: dayStart, end: cutoffAt });
     }
-    // "Both" keeps offering later slots while it serves on the spot.
-    if (block.mode === ORDER_MODES.BOTH && asapWindow) {
-      slotWindows.push(asapWindow);
+  } else if (block.mode === ORDER_MODES.BOTH) {
+    // No cut-off: pre-order from 00:00, then ASAP or a later slot, without
+    // a break in between. A cut-off stored before Nov 2026 is ignored.
+    const end = asapWindow ? asapWindow.end : pickupStart;
+    if (end > dayStart) {
+      slotWindows.push({ start: dayStart, end });
     }
   }
 

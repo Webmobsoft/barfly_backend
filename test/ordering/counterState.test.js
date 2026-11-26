@@ -99,7 +99,8 @@ test("pre-order only: slots from 00:00 until the cut-off, none after", () => {
   );
 });
 
-test("both: pre-order, a preparation break, then ASAP plus later slots", () => {
+test("both: pre-order from 00:00, then ASAP plus later slots, no break", () => {
+  // The stored cut-off (from before Nov 2026) is ignored.
   const counter = counterWith({ ...LUNCH, mode: "both", orderCutoff: "11:00" });
 
   assert.equal(
@@ -107,10 +108,13 @@ test("both: pre-order, a preparation break, then ASAP plus later slots", () => {
     COUNTER_STATES.PREORDER,
   );
 
-  const pause = getCounterState({ counter, now: at("11:10"), timezone: TZ });
-  assert.equal(pause.state, COUNTER_STATES.UPCOMING);
-  assert.equal(pause.nextOpening.kind, "asap");
-  assert.equal(pause.nextOpening.at.getTime(), at("11:30").getTime());
+  // 11:10 used to be a break between cut-off and pickup start.
+  const before = getCounterState({ counter, now: at("11:10"), timezone: TZ });
+  assert.equal(before.state, COUNTER_STATES.PREORDER);
+  assert.equal(before.nextOpening.kind, "asap");
+  assert.equal(before.nextOpening.at.getTime(), at("11:30").getTime());
+  const early = getAvailableSlots({ counter, now: at("11:10"), timezone: TZ });
+  assert.equal(early[0].start.getTime(), at("11:30").getTime());
 
   const lunch = getCounterState({ counter, now: at("12:00"), timezone: TZ });
   assert.equal(lunch.state, COUNTER_STATES.OPEN);
@@ -119,6 +123,23 @@ test("both: pre-order, a preparation break, then ASAP plus later slots", () => {
   // 12:00 + 10 min prep: the 12:00 slot is gone, 12:15 is the first.
   const slots = getAvailableSlots({ counter, now: at("12:00"), timezone: TZ });
   assert.equal(slots[0].start.getTime(), at("12:15").getTime());
+});
+
+test("pre-order only: a cut-off inside the pickup time keeps later slots open", () => {
+  const counter = counterWith({ ...LUNCH, mode: "preorder", orderCutoff: "13:00" });
+
+  // 12:30 + 10 min prep: 12:45 is the first slot a guest can still book.
+  const during = getCounterState({ counter, now: at("12:30"), timezone: TZ });
+  assert.equal(during.state, COUNTER_STATES.PREORDER);
+  assert.equal(during.acceptsAsap, false);
+  const slots = getAvailableSlots({ counter, now: at("12:30"), timezone: TZ });
+  assert.equal(slots[0].start.getTime(), at("12:45").getTime());
+  assert.equal(slots[slots.length - 1].end.getTime(), at("13:30").getTime());
+
+  // After the cut-off nothing can be booked any more.
+  const after = getCounterState({ counter, now: at("13:05"), timezone: TZ });
+  assert.equal(after.state, COUNTER_STATES.UPCOMING);
+  assert.equal(getAvailableSlots({ counter, now: at("13:05"), timezone: TZ }).length, 0);
 });
 
 test("prep time pushes back the first bookable slot", () => {
