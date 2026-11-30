@@ -118,18 +118,40 @@ module.exports.getEntities = async (req) => {
   if (termRegex) {
     const items = await ItemDetails.find(
       { itemName: termRegex, inStock: { $ne: false } },
-      { entityId: 1, itemName: 1, price: 1, currency: 1 },
+      { entityId: 1, itemName: 1, price: 1, currency: 1, menuCategoryId: 1, counterId: 1 },
     )
       .sort({ isRecommended: -1, sortIndex: 1, _id: 1 })
       .limit(500)
       .lean();
+    // The counter of a dish is the one of its category (the menu loads
+    // categories per counter); the item's own counterId is the fallback.
+    const dishCategories = new Map(
+      (
+        await MenuCategory.find(
+          { _id: { $in: [...new Set(items.map((i) => i.menuCategoryId).filter(Boolean))] } },
+          { counterId: 1, categoryName: 1 },
+        ).lean()
+      ).map((c) => [String(c._id), c]),
+    );
     items.forEach((item) => {
       const key = item.entityId ? String(item.entityId) : null;
       if (key && !dishMatches.has(key)) {
+        const categoryId = item.menuCategoryId ? String(item.menuCategoryId) : null;
+        const category = categoryId ? dishCategories.get(categoryId) : null;
         dishMatches.set(key, {
           name: item.itemName,
           price: item.price ?? null,
           currency: item.currency || null,
+          // Opening the restaurant from this card jumps to the dish: its
+          // counter and category are selected and the list scrolls to it.
+          itemId: String(item._id),
+          menuCategoryId: categoryId,
+          // The app falls back to the category name when the dish's counter
+          // is not the one shown (venues often copy a menu to each counter).
+          categoryName: category?.categoryName || null,
+          counterId:
+            (category?.counterId && String(category.counterId)) ||
+            (item.counterId ? String(item.counterId) : null),
         });
       }
     });
