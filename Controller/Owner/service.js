@@ -4049,12 +4049,14 @@ module.exports.createItemSearchLogs = async (req) => {
     body: { itemId },
   } = req;
 
-  const existingLog = await ItemSearchLogs.findOne({ itemId });
+  const existingLog = await ItemSearchLogs.findOne({ itemId, entityId });
 
+  // Searched again: back to the top of the recent list. Mongoose keeps
+  // createdAt fixed, so the list is ordered by updatedAt (bumped here).
   if (existingLog) {
     return ItemSearchLogs.updateOne(
       { _id: existingLog._id },
-      { $set: { createdAt: new Date(), isRemoved: false } }
+      { $set: { isRemoved: false, updatedAt: new Date() } }
     );
   }
 
@@ -4064,7 +4066,7 @@ module.exports.createItemSearchLogs = async (req) => {
 module.exports.getItemsSearchLogs = async (req) => {
   const { entityId } = req;
   const logs = await ItemSearchLogs.find({ entityId, isRemoved: false })
-    .sort({ createdAt: -1 })
+    .sort({ updatedAt: -1 })
     .populate({
       path: "itemId",
       select: "itemName image menuCategoryId",
