@@ -1382,6 +1382,9 @@ const getOrderGroupByMonths = async (req) => {
                 },
               },
               quantity: "$$item.quantity",
+              // Why a product shows on several lines (QA 7 Dec 2026).
+              note: "$$item.note",
+              extras: "$$item.extras",
             },
           },
         },
