@@ -212,47 +212,69 @@ const emitToBoth = (order, event, payload) => {
   io.to(`user_${order.userId}`).emit(event, payload);
 };
 
+// Chat pushes in the app language of each phone (QA 7 Dec 2026): every
+// phone follows a topic per language (`<topic>_de`, `<topic>_en`) next to its
+// usual one, and the message goes once per language. Same title in both
+// apps: «Neue Nachricht · Bestellung 57» / «New message · Order 57».
+const PUSH_LANGUAGES = ["de", "en"];
+const messageTitle = (lang, orderNo) => {
+  const de = lang === "de";
+  if (!orderNo) return de ? "Neue Nachricht" : "New message";
+  return de
+    ? `Neue Nachricht · Bestellung ${orderNo}`
+    : `New message · Order ${orderNo}`;
+};
+
 const notifyNewMessage = async (order, message) => {
   const orderId = String(order._id);
   const entityId = String(order.entityId);
+  const orderNo = String(order.tokenNumber || "");
   if (message.sender === SENDERS.RESTAURANT) {
     const entity = await EntityDetails.findById(order.entityId, {
       entityName: 1,
     }).lean();
-    sendFirebaseNotification({
-      topic: `user_${order.userId}`,
-      showNotification: true,
-      alertSound: true,
-      title: entity?.entityName || "Countr",
-      body: message.text,
-      data: {
-        action: "order_message",
-        screen: "order_chat",
-        orderId,
-        entityId,
-        orderNo: String(order.tokenNumber || ""),
-        topic: `user_${order.userId}`,
-      },
+    // The guest sees who wrote: «FOX Cuisine: Hallo, …».
+    const body = entity?.entityName
+      ? `${entity.entityName}: ${message.text}`
+      : message.text;
+    PUSH_LANGUAGES.forEach((lang) => {
+      const topic = `user_${order.userId}_${lang}`;
+      sendFirebaseNotification({
+        topic,
+        showNotification: true,
+        alertSound: true,
+        title: messageTitle(lang, orderNo),
+        body,
+        data: {
+          action: "order_message",
+          screen: "order_chat",
+          orderId,
+          entityId,
+          orderNo,
+          topic,
+        },
+      });
     });
     return;
   }
   // A guest message needs the kitchen's attention: visible, with sound.
-  sendFirebaseNotification({
-    topic: `owner_entity_${entityId}`,
-    showNotification: true,
-    alertSound: true,
-    title: order.tokenNumber
-      ? `New message · Order ${order.tokenNumber}`
-      : "New message",
-    body: message.text,
-    data: {
-      action: "order_message",
-      screen: "order_board",
-      orderId,
-      entityId,
-      orderNo: String(order.tokenNumber || ""),
-      topic: `owner_entity_${entityId}`,
-    },
+  PUSH_LANGUAGES.forEach((lang) => {
+    const topic = `owner_entity_${entityId}_${lang}`;
+    sendFirebaseNotification({
+      topic,
+      showNotification: true,
+      alertSound: true,
+      title: messageTitle(lang, orderNo),
+      body: message.text,
+      data: {
+        action: "order_message",
+        screen: "order_board",
+        orderId,
+        entityId,
+        orderNo,
+        topic,
+      },
+    });
   });
 };
 
