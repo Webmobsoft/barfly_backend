@@ -35,62 +35,56 @@ const {
   countagFormatError,
   countagNamePart,
 } = require("../../../Utils/countag");
+const jwt = require("jsonwebtoken");
+const { SECRET_KEY } = require("../../../Utils/commonFunction");
+const {
+  verifyAppleIdentityToken,
+  AppleTokenError,
+} = require("../../../Utils/appleAuth");
 
-module.exports.register = async (req) => {
-  const lang = getLanguageFromRequest(req);
-  const { email, firstName, lastName, password, dob } = req.body;
-  const emailLower = (email || "").trim().toLowerCase();
-  // Same normalisation + format rules as the live check (GET countag-available).
-  const countrTag = normalizeCountag(req.body.countrTag);
-  if (countagFormatError(countrTag)) {
-    throwError({
-      status: STATUS_CODES.BAD_REQUEST,
-      message: t("COUNTR_TAG_INVALID", lang),
-    });
-  }
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const NAME_MAX_LENGTH = 60;
 
-  const userExist = await User.findOne({
-    email: emailLower,
-    status: STATUS.ACTIVE,
-    role: ROLES.CUSTOMER,
-  }).lean();
-  if (userExist) {
-    throwError({
-      status: STATUS_CODES.BAD_REQUEST,
-      message: t("CUSTOMER_ALREADY_REGISTERED_EMAIL", lang),
-    });
-  }
-  const countrTagExists = await User.findOne({
-    countrTag,
-    status: STATUS.ACTIVE,
-  });
-  if (countrTagExists) {
-    throwError({
-      status: STATUS_CODES.BAD_REQUEST,
-      message: t("COUNTR_TAG_ALREADY_EXISTS", lang),
-    });
-  }
+// «Vor- und Nachname» is one field since the 1.0.3 sign-up (client sheet
+// 11 Dec 2026): the first word is the first name, the rest the last name.
+const splitFullName = (raw) => {
+  const words = String(raw || "")
+    .trim()
+    .slice(0, NAME_MAX_LENGTH)
+    .split(/\s+/)
+    .filter(Boolean);
+  return { firstName: words[0] || "", lastName: words.slice(1).join(" ") };
+};
 
-  const hashedPassword = await hashPassword(password);
+const cleanName = (raw) =>
+  typeof raw === "string" ? raw.trim().slice(0, NAME_MAX_LENGTH) : "";
 
-  const birthDate = new Date(dob);
-  const today = new Date();
-  let age = today.getFullYear() - birthDate.getFullYear();
-  const monthDiff = today.getMonth() - birthDate.getMonth();
-  if (
-    monthDiff < 0 ||
-    (monthDiff === 0 && today.getDate() < birthDate.getDate())
-  ) {
-    age--;
-  }
+const findActiveCustomerByEmail = (email, projection) =>
+  User.findOne(
+    { email, status: STATUS.ACTIVE, role: ROLES.CUSTOMER },
+    projection,
+  ).lean();
 
+const startSession = async (user) => {
+  const token = getJwtToken(user, true);
+  await redisClient.set(`${KEY_TYPE_PREFIXES.USER_TOKEN}:${user._id}`, "1");
+  return token;
+};
+
+// The new account: settings, welcome mail, admin dashboard ping, session.
+const createCustomer = async (
+  { email, firstName, lastName, password, countrTag, appleId },
+  lang,
+) => {
+  const fullName = [firstName, lastName].filter(Boolean).join(" ");
   const userObj = await User.create({
     role: ROLES.CUSTOMER,
-    fullName: `${firstName} ${lastName}`,
+    fullName,
     firstName,
     lastName,
-    email: emailLower,
-    password: hashedPassword,
+    email,
+    ...(password ? { password: await hashPassword(password) } : {}),
+    ...(appleId ? { appleId } : {}),
     status: STATUS.ACTIVE,
     countrTag,
   });
@@ -102,20 +96,19 @@ module.exports.register = async (req) => {
     isPromotionalOn: true,
   });
 
-  // Send welcome email
-  try {
-    const safeName = firstName || "";
-    const welcomeHtmlTemplate = getWelcomeTemplate(safeName, lang);
-    createMail({
-      to: emailLower,
-      subject: `${t("EMAIL_WELCOME_CUSTOMER_SUBJECT", lang)} 🎉`,
-      html: welcomeHtmlTemplate,
-      text: `${t("EMAIL_WELCOME_CUSTOMER_GREETING", lang)}${safeName ? ` ${safeName}` : ""}! ${t("EMAIL_WELCOME_CUSTOMER_INTRO", lang)}`,
-    });
-    console.log(`✅ Welcome email sent successfully to: ${emailLower}`);
-  } catch (error) {
-    console.error(`❌ Error sending welcome email to ${emailLower}:`, error.message);
-    // Don't throw error - registration should succeed even if email fails
+  // Welcome email (registration succeeds even if it fails).
+  if (email) {
+    try {
+      const safeName = firstName || "";
+      createMail({
+        to: email,
+        subject: `${t("EMAIL_WELCOME_CUSTOMER_SUBJECT", lang)} 🎉`,
+        html: getWelcomeTemplate(safeName, lang),
+        text: `${t("EMAIL_WELCOME_CUSTOMER_GREETING", lang)}${safeName ? ` ${safeName}` : ""}! ${t("EMAIL_WELCOME_CUSTOMER_INTRO", lang)}`,
+      });
+    } catch (error) {
+      console.error(`❌ Error sending welcome email to ${email}:`, error.message);
+    }
   }
 
   // Notify admin dashboard — new user registered
@@ -123,18 +116,94 @@ module.exports.register = async (req) => {
     io.to("admin_room").emit("adminDashboardUpdate", {
       action: "new_user",
       userId: userObj._id.toString(),
-      name: `${firstName} ${lastName}`,
+      name: fullName || countrTag,
     });
   } catch (err) {
     console.error("Admin socket emit error:", err.message);
   }
 
-  delete userObj.password;
+  const user = userObj.toObject();
+  delete user.password;
+  const token = await startSession(user);
+  return { userObj: user, token };
+};
 
-  const token = getJwtToken(userObj, true);
-  const { KEY_TYPE_PREFIXES } = require("../../../Utils/globalConstants");
-  await redisClient.set(`${KEY_TYPE_PREFIXES.USER_TOKEN}:${userObj._id}`, "1");
-  return { userObj, token };
+const assertCountagFree = async (countrTag, lang) => {
+  if (countagFormatError(countrTag)) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("COUNTR_TAG_INVALID", lang),
+    });
+  }
+  if (await User.exists({ countrTag, status: STATUS.ACTIVE })) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("COUNTR_TAG_ALREADY_EXISTS", lang),
+      code: "COUNTR_TAG_ALREADY_EXISTS",
+    });
+  }
+};
+
+// E-mail sign-up (screen 2 «Fast geschafft»): name, password, Countag.
+// No code by e-mail: the password is the only credential.
+module.exports.register = async (req) => {
+  const lang = getLanguageFromRequest(req);
+  const { email, password } = req.body;
+  const emailLower = (email || "").trim().toLowerCase();
+  // Same normalisation + format rules as the live check (GET countag-available).
+  const countrTag = normalizeCountag(req.body.countrTag);
+  // New app: one «fullName» field; older apps send firstName + lastName.
+  const names =
+    typeof req.body.fullName === "string"
+      ? splitFullName(req.body.fullName)
+      : {
+          firstName: cleanName(req.body.firstName),
+          lastName: cleanName(req.body.lastName),
+        };
+
+  if (!EMAIL_REGEX.test(emailLower)) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("CUSTOMER_INVALID_EMAIL", lang),
+    });
+  }
+  if (typeof password !== "string" || password.trim().length < 8) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("CUSTOMER_PASSWORD_TOO_SHORT", lang),
+    });
+  }
+  if (await findActiveCustomerByEmail(emailLower, { _id: 1 })) {
+    throwError({
+      status: STATUS_CODES.BAD_REQUEST,
+      message: t("CUSTOMER_ALREADY_REGISTERED_EMAIL", lang),
+      code: "EMAIL_TAKEN",
+    });
+  }
+  await assertCountagFree(countrTag, lang);
+
+  return createCustomer(
+    {
+      email: emailLower,
+      ...names,
+      password: password.trim(),
+      countrTag,
+    },
+    lang,
+  );
+};
+
+/**
+ * Sign-up screen 1 («Weiter»): is the address free for a new account?
+ * { email, available, reason: null | "INVALID" | "TAKEN" }
+ */
+module.exports.isEmailAvailable = async (raw) => {
+  const email = String(raw || "").trim().toLowerCase();
+  if (!EMAIL_REGEX.test(email)) {
+    return { email, available: false, reason: "INVALID" };
+  }
+  const taken = await findActiveCustomerByEmail(email, { _id: 1 });
+  return { email, available: !taken, reason: taken ? "TAKEN" : null };
 };
 
 module.exports.login = async (req) => {
@@ -157,11 +226,19 @@ module.exports.login = async (req) => {
     { ...userProjection, status: 1 },
   ).lean();
 
-  if (!user) {
+  // Unknown address and wrong password get the same answer (client sheet
+  // 11 Dec 2026): otherwise anyone could find out which addresses have an
+  // account. Accounts made with Apple have no password until one is set
+  // via «Passwort vergessen».
+  const wrongCredentials = () =>
     throwError({
       status: STATUS_CODES.NOT_AUTHORIZED,
-      message: t("CUSTOMER_NOT_FOUND", lang),
+      message: t("CUSTOMER_INVALID_CREDENTIALS", lang),
+      code: "INVALID_CREDENTIALS",
     });
+
+  if (!user || !user.password || typeof password !== "string" || !password) {
+    wrongCredentials();
   }
 
   if (user.status === STATUS.BLOCKED) {
@@ -179,19 +256,170 @@ module.exports.login = async (req) => {
   }
 
   const isPasswordValid = await comparePassword(password, user.password);
-  if (!isPasswordValid) {
-    throwError({
-      status: STATUS_CODES.NOT_AUTHORIZED,
-      message: t("CUSTOMER_INVALID_PASSWORD", lang),
-    });
-  }
+  if (!isPasswordValid) wrongCredentials();
 
-  const token = getJwtToken(user, true);
-  const { KEY_TYPE_PREFIXES } = require("../../../Utils/globalConstants");
-  await redisClient.set(`${KEY_TYPE_PREFIXES.USER_TOKEN}:${user._id}`, "1");
+  const token = await startSession(user);
   delete user.password;
   return { user, token };
 };
+
+// ---- Sign in with Apple (iPhone) -------------------------------------------
+
+const SOCIAL_SIGNUP_PURPOSE = "social-signup";
+const SOCIAL_SIGNUP_TTL = "30m";
+// Apple sends the name only on the very first sign-in: kept until the account
+// exists, so it survives a guest leaving screen 3 and coming back later.
+const appleNameKey = (sub) => `appleName:${sub}`;
+const APPLE_NAME_TTL_SECONDS = 90 * 24 * 60 * 60;
+
+const LOGIN_PROJECTION = {
+  role: 1,
+  firstName: 1,
+  lastName: 1,
+  email: 1,
+  contactNumber: 1,
+  countrTag: 1,
+  appleId: 1,
+};
+
+/**
+ * POST /apple { identityToken, rawNonce?, firstName?, lastName? }
+ * - known Apple account, or an account with the same e-mail (linked now):
+ *   { token, user }
+ * - otherwise no account yet: { needsCountag, signupToken, email, firstName,
+ *   lastName } — screen 3 only asks for the Countag.
+ */
+module.exports.appleSignIn = async (req) => {
+  const lang = getLanguageFromRequest(req);
+  const { identityToken, rawNonce } = req.body || {};
+  let apple;
+  try {
+    apple = await verifyAppleIdentityToken(identityToken, rawNonce);
+  } catch (error) {
+    console.error("Apple sign-in rejected:", error.message);
+    throwError({
+      status: STATUS_CODES.NOT_AUTHORIZED,
+      message: t("CUSTOMER_APPLE_SIGN_IN_FAILED", lang),
+      code: "APPLE_TOKEN_INVALID",
+    });
+  }
+
+  const sentName = {
+    firstName: cleanName(req.body.firstName),
+    lastName: cleanName(req.body.lastName),
+  };
+  if (sentName.firstName || sentName.lastName) {
+    await redisClient.set(
+      appleNameKey(apple.sub),
+      JSON.stringify(sentName),
+      { EX: APPLE_NAME_TTL_SECONDS },
+    );
+  }
+
+  let user = await User.findOne(
+    { appleId: apple.sub, role: ROLES.CUSTOMER, status: STATUS.ACTIVE },
+    LOGIN_PROJECTION,
+  ).lean();
+  if (!user && apple.email) {
+    // Same person as an existing account: open that one, never a second.
+    user = await findActiveCustomerByEmail(apple.email, LOGIN_PROJECTION);
+    if (user) {
+      await User.updateOne({ _id: user._id }, { $set: { appleId: apple.sub } });
+      user.appleId = apple.sub;
+    }
+  }
+  if (user) {
+    const token = await startSession(user);
+    return { token, user };
+  }
+
+  let name = sentName;
+  if (!name.firstName && !name.lastName) {
+    const stored = await redisClient.get(appleNameKey(apple.sub));
+    if (stored) {
+      try {
+        name = { ...name, ...JSON.parse(stored) };
+      } catch (_) {
+        /* ignore a broken entry */
+      }
+    }
+  }
+  const signupToken = jwt.sign(
+    {
+      purpose: SOCIAL_SIGNUP_PURPOSE,
+      provider: "apple",
+      sub: apple.sub,
+      email: apple.email,
+      firstName: name.firstName || "",
+      lastName: name.lastName || "",
+    },
+    SECRET_KEY,
+    { expiresIn: SOCIAL_SIGNUP_TTL },
+  );
+  return {
+    needsCountag: true,
+    signupToken,
+    provider: "apple",
+    email: apple.email,
+    firstName: name.firstName || "",
+    lastName: name.lastName || "",
+  };
+};
+
+/**
+ * POST /social-register { signupToken, countrTag } — screen 3 of the Apple
+ * path: creates the account (no password) and signs in.
+ */
+module.exports.socialRegister = async (req) => {
+  const lang = getLanguageFromRequest(req);
+  let claims;
+  try {
+    claims = jwt.verify(String(req.body?.signupToken || ""), SECRET_KEY);
+  } catch (error) {
+    claims = null;
+  }
+  if (!claims || claims.purpose !== SOCIAL_SIGNUP_PURPOSE || !claims.sub) {
+    throwError({
+      status: STATUS_CODES.NOT_AUTHORIZED,
+      message: t("CUSTOMER_SOCIAL_SIGNUP_EXPIRED", lang),
+      code: "SIGNUP_TOKEN_INVALID",
+    });
+  }
+
+  // Signed in with Apple on another phone meanwhile, or the address got an
+  // account: open that one instead of creating a second.
+  let user = await User.findOne(
+    { appleId: claims.sub, role: ROLES.CUSTOMER, status: STATUS.ACTIVE },
+    LOGIN_PROJECTION,
+  ).lean();
+  if (!user && claims.email) {
+    user = await findActiveCustomerByEmail(claims.email, LOGIN_PROJECTION);
+    if (user) {
+      await User.updateOne({ _id: user._id }, { $set: { appleId: claims.sub } });
+    }
+  }
+  if (user) {
+    const token = await startSession(user);
+    return { userObj: user, token, existing: true };
+  }
+
+  const countrTag = normalizeCountag(req.body?.countrTag);
+  await assertCountagFree(countrTag, lang);
+  const result = await createCustomer(
+    {
+      email: claims.email || null,
+      firstName: claims.firstName || "",
+      lastName: claims.lastName || "",
+      countrTag,
+      appleId: claims.sub,
+    },
+    lang,
+  );
+  await redisClient.del(appleNameKey(claims.sub)).catch(() => {});
+  return result;
+};
+
+module.exports.AppleTokenError = AppleTokenError;
 
 /**
  * Live Countag check while typing on «Konto erstellen» (design sheet 02).

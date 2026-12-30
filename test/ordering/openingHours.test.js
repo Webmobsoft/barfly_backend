@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const {
   normalizeOpeningHours,
   normalizePrepTime,
+  normalizeSlotLength,
 } = require("../../Utils/ordering");
 
 const keys = (result) => result.errors.map((error) => error.key);
@@ -109,4 +110,14 @@ test("prep time defaults to 10 and is bounded", () => {
   assert.equal(normalizePrepTime(15).value, 15);
   assert.deepEqual(keys(normalizePrepTime(-1)), ["HOURS_INVALID_PREP_TIME"]);
   assert.deepEqual(keys(normalizePrepTime(500)), ["HOURS_INVALID_PREP_TIME"]);
+});
+
+test("slot length: 15, 10 or 5 minutes; missing keeps the current one", () => {
+  assert.equal(normalizeSlotLength(undefined).value, 15);
+  assert.equal(normalizeSlotLength(undefined, 5).value, 5);
+  assert.equal(normalizeSlotLength(10, 15).value, 10);
+  assert.equal(normalizeSlotLength("5", 15).value, 5);
+  assert.deepEqual(keys(normalizeSlotLength(20)), ["HOURS_INVALID_SLOT_LENGTH"]);
+  assert.deepEqual(keys(normalizeSlotLength(0)), ["HOURS_INVALID_SLOT_LENGTH"]);
+  assert.equal(normalizeSlotLength(7, 10).value, 10);
 });

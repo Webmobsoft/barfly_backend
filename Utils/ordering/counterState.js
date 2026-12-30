@@ -33,7 +33,10 @@ const COUNTER_STATES = {
   UNAVAILABLE: "unavailable",
 };
 
+// Pickup slot length: each counter picks 15, 10 or 5 minutes (client request
+// 13 Dec 2026, "Slot-Duration"); 15 is the default and what older orders use.
 const SLOT_LENGTH_MINUTES = 15;
+const SLOT_LENGTH_OPTIONS = [15, 10, 5];
 const DEFAULT_PREP_TIME_MINUTES = 10;
 const MAX_BLOCKS_PER_DAY = 2;
 const LOOKAHEAD_DAYS = 7;
@@ -41,6 +44,11 @@ const LOOKAHEAD_DAYS = 7;
 const getPrepTime = (counter) => {
   const prep = Number(counter?.prepTimeMinutes);
   return Number.isFinite(prep) && prep >= 0 ? prep : DEFAULT_PREP_TIME_MINUTES;
+};
+
+const getSlotLength = (counter) => {
+  const minutes = Number(counter?.slotLengthMinutes);
+  return SLOT_LENGTH_OPTIONS.includes(minutes) ? minutes : SLOT_LENGTH_MINUTES;
 };
 
 const getDayEntry = (counter, weekday) =>
@@ -156,8 +164,14 @@ const computePauseUntil = (kind, now, timezone) => {
   }
 };
 
-// Every 15-minute window a guest could book right now, ignoring capacity.
-const getCandidateSlots = (instances, now, prepMinutes) => {
+// Every pickup window (the counter's slot length) a guest could book right
+// now, ignoring capacity.
+const getCandidateSlots = (
+  instances,
+  now,
+  prepMinutes,
+  slotMinutes = SLOT_LENGTH_MINUTES,
+) => {
   const earliestStart = now.getTime() + prepMinutes * MINUTE_MS;
   const slots = new Map();
   instances
@@ -165,7 +179,7 @@ const getCandidateSlots = (instances, now, prepMinutes) => {
       instance.slotWindows.some((window) => contains(window, now)),
     )
     .forEach((instance) => {
-      const slotMs = SLOT_LENGTH_MINUTES * MINUTE_MS;
+      const slotMs = slotMinutes * MINUTE_MS;
       for (
         let start = instance.pickupStart.getTime();
         start + slotMs <= instance.pickupEnd.getTime();
@@ -226,6 +240,7 @@ const getNextOpening = (instances, now) => {
 const getCounterState = ({ counter, now = new Date(), timezone }) => {
   const tz = resolveTimezone(timezone);
   const prepTimeMinutes = getPrepTime(counter);
+  const slotLengthMinutes = getSlotLength(counter);
   const base = {
     acceptsAsap: false,
     acceptsSlots: false,
@@ -236,6 +251,7 @@ const getCounterState = ({ counter, now = new Date(), timezone }) => {
     pausedUntil: null,
     pauseKind: null,
     prepTimeMinutes,
+    slotLengthMinutes,
     timezone: tz,
   };
 
@@ -262,7 +278,12 @@ const getCounterState = ({ counter, now = new Date(), timezone }) => {
   const asapInstance = instances.find((instance) =>
     contains(instance.asapWindow, now),
   );
-  const candidateSlots = getCandidateSlots(instances, now, prepTimeMinutes);
+  const candidateSlots = getCandidateSlots(
+    instances,
+    now,
+    prepTimeMinutes,
+    slotLengthMinutes,
+  );
   const acceptsAsap = Boolean(asapInstance);
   const acceptsSlots = candidateSlots.length > 0;
 
@@ -296,7 +317,7 @@ const getCounterState = ({ counter, now = new Date(), timezone }) => {
 };
 
 /**
- * Free 15-minute pickup windows a guest can book now.
+ * Free pickup windows (the counter's slot length) a guest can book now.
  * @param bookedCounts Map<slotStartMs, number> of orders already holding a slot.
  */
 const getAvailableSlots = ({
@@ -314,7 +335,12 @@ const getAvailableSlots = ({
     state.prepTimeMinutes,
   );
   const limit = Number(counter?.ordersPerSlot) || 0;
-  return getCandidateSlots(instances, now, state.prepTimeMinutes)
+  return getCandidateSlots(
+    instances,
+    now,
+    state.prepTimeMinutes,
+    state.slotLengthMinutes,
+  )
     .map((slot) => {
       const booked = bookedCounts.get(slot.start.getTime()) || 0;
       return {
@@ -389,6 +415,8 @@ module.exports = {
   PAUSE_KINDS,
   COUNTER_STATES,
   SLOT_LENGTH_MINUTES,
+  SLOT_LENGTH_OPTIONS,
+  getSlotLength,
   DEFAULT_PREP_TIME_MINUTES,
   MAX_BLOCKS_PER_DAY,
   hasAnyHours,

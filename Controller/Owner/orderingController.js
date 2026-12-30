@@ -14,6 +14,8 @@ const {
   computePauseUntil,
   normalizeOpeningHours,
   normalizePrepTime,
+  normalizeSlotLength,
+  getSlotLength,
   emptyWeek,
   getActivePause,
 } = require("../../Utils/ordering");
@@ -63,6 +65,7 @@ const toSettings = (counter, timezone, now = new Date()) => ({
   counterName: counter.counterName,
   openingHours: fullWeek(counter.openingHours),
   prepTimeMinutes: counter.prepTimeMinutes,
+  slotLengthMinutes: getSlotLength(counter),
   ordersPerSlot: counter.ordersPerSlot ?? null,
   // Only a pause that is still running: a timed pause that ran out must not
   // keep the boards' pause banner up.
@@ -118,12 +121,13 @@ router.get(
   ),
 );
 
-// PUT { counterId, openingHours: [7 days], prepTimeMinutes? }
+// PUT { counterId, openingHours: [7 days], prepTimeMinutes?, slotLengthMinutes? }
 router.put(
   "/counter-opening-hours",
   handle(
     async (req, lang) => {
-      const { counterId, openingHours, prepTimeMinutes } = req.body;
+      const { counterId, openingHours, prepTimeMinutes, slotLengthMinutes } =
+        req.body;
       const counter = await findOwnCounter(req, counterId);
       if (!counter) {
         throwError({
@@ -137,7 +141,11 @@ router.put(
         prepTimeMinutes === undefined
           ? { value: counter.prepTimeMinutes, errors: [] }
           : normalizePrepTime(prepTimeMinutes);
-      const errors = [...hours.errors, ...prep.errors];
+      const slot = normalizeSlotLength(
+        slotLengthMinutes,
+        getSlotLength(counter),
+      );
+      const errors = [...hours.errors, ...prep.errors, ...slot.errors];
       if (errors.length) {
         throwError({
           status: STATUS_CODES.BAD_REQUEST,
@@ -154,6 +162,7 @@ router.put(
           $set: {
             openingHours: hours.value,
             prepTimeMinutes: prep.value,
+            slotLengthMinutes: slot.value,
           },
         },
         { new: true, projection: COUNTER_STATE_FIELDS, lean: true },

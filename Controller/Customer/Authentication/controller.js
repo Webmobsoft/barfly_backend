@@ -11,6 +11,9 @@ const {
   deleteAccount,
   sendEmailOtp,
   resetPassword,
+  isEmailAvailable,
+  appleSignIn,
+  socialRegister,
 } = require("./services");
 const { t, getLanguageFromRequest } = require("../../../Utils/translator");
 
@@ -24,9 +27,10 @@ router.post("/login", async (req, res) => {
       userDetails: response.user,
     });
   } catch (error) {
-    console.error("Error while Logging-in the user: ", error);
+    console.error("Error while Logging-in the user: ", error.message);
     return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("CUSTOMER_LOGIN_ERROR", lang),
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 });
@@ -41,9 +45,10 @@ router.post("/register", async (req, res) => {
       token: response.token,
     });
   } catch (error) {
-    console.error("Error while registering the user.: ", error);
+    console.error("Error while registering the user.: ", error.message);
     return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("CUSTOMER_REGISTER_ERROR", lang),
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 });
@@ -149,6 +154,66 @@ router.post("/reset-password", async (req, res) => {
     console.error("Error in reset password: ", error);
     return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("PASSWORD_RESET_ERROR", lang),
+    });
+  }
+});
+
+// Sign-up screen 1: GET /email-available?email=a@b.ch
+// -> { email, available, reason: null | "INVALID" | "TAKEN" }
+router.get("/email-available", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    return res.status(STATUS_CODES.OK).json(await isEmailAvailable(req.query.email));
+  } catch (error) {
+    console.error("Error while checking the e-mail: ", error.message);
+    return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
+      message: error.message || t("CUSTOMER_REGISTER_ERROR", lang),
+    });
+  }
+});
+
+// Sign in with Apple. Signed in: { token, userDetails }. No account yet:
+// { needsCountag: true, signupToken, email, firstName, lastName }.
+router.post("/apple", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    const result = await appleSignIn(req);
+    if (result.needsCountag) {
+      return res.status(STATUS_CODES.OK).json({
+        message: t("CUSTOMER_SOCIAL_NEEDS_COUNTAG", lang),
+        ...result,
+      });
+    }
+    return res.status(STATUS_CODES.OK).json({
+      message: t("CUSTOMER_LOGIN_SUCCESS", lang),
+      token: result.token,
+      userDetails: result.user,
+    });
+  } catch (error) {
+    console.error("Error in Apple sign-in: ", error.message);
+    return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
+      message: error.message || t("CUSTOMER_APPLE_SIGN_IN_FAILED", lang),
+      ...(error.code ? { code: error.code } : {}),
+    });
+  }
+});
+
+// Apple path, screen 3: { signupToken, countrTag } -> { userObj, token }.
+router.post("/social-register", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    const response = await socialRegister(req);
+    return res.status(STATUS_CODES.OK).json({
+      message: t("CUSTOMER_REGISTER_SUCCESS", lang),
+      userObj: response.userObj,
+      token: response.token,
+      existing: response.existing === true,
+    });
+  } catch (error) {
+    console.error("Error in social sign-up: ", error.message);
+    return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
+      message: error.message || t("CUSTOMER_REGISTER_ERROR", lang),
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 });

@@ -37,7 +37,7 @@ const Location = require("./../../Models/Location");
 const ExtrasList = require("../../Models/ExtrasList");
 const {
   COUNTER_STATES,
-  SLOT_LENGTH_MINUTES,
+  getSlotLength,
   getCounterState,
   compareForGuestList,
 } = require("../../Utils/ordering");
@@ -550,7 +550,7 @@ module.exports.getPickupSlots = async (req) => {
   const slots = await getSlotsFor(counter, { now, timezone, bookedCounts });
   return {
     orderingState: serializeState(getCounterState({ counter, now, timezone })),
-    slotLengthMinutes: SLOT_LENGTH_MINUTES,
+    slotLengthMinutes: getSlotLength(counter),
     slots: slots.map((slot) => ({
       start: slot.start,
       end: slot.end,

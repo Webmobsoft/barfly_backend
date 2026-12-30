@@ -28,7 +28,7 @@ const {
   OrderingError,
   ORDERING_ERRORS,
   COUNTER_STATES,
-  SLOT_LENGTH_MINUTES,
+  getSlotLength,
   getCounterState,
   getAvailableSlots,
   priceOrderLines,
@@ -282,7 +282,7 @@ const createOrder = async (req, session) => {
       platformFees,
       pickupMode,
       pickupSlotStart: slotStart,
-      pickupSlotLength: slotStart ? SLOT_LENGTH_MINUTES : undefined,
+      pickupSlotLength: slotStart ? getSlotLength(counter) : undefined,
       walleeTransactionId: walleeTransactionId
         ? Number(walleeTransactionId)
         : undefined,

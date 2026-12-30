@@ -21,6 +21,8 @@ const userSchema = new Schema(
     socketId: { type: String },
     // age: { type: String },
     countrTag: { type: String },
+    // Sign in with Apple: Apple's stable user id ("sub" of the identity token).
+    appleId: { type: String },
     blockUnblockDate: { type: Date },
   },
   { timestamps: true, minimize: false }
@@ -28,5 +30,6 @@ const userSchema = new Schema(
 // Indexes for the guest app's hot queries (see docs/ordering-api-1.0.3.md).
 userSchema.index({ email: 1, role: 1, status: 1 });
 userSchema.index({ countrTag: 1, status: 1 });
+userSchema.index({ appleId: 1 }, { sparse: true });
 
 module.exports = mongoose.model("User", userSchema, "User");

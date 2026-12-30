@@ -4,6 +4,8 @@ const {
   ORDER_MODES,
   PAUSE_KINDS,
   DEFAULT_PREP_TIME_MINUTES,
+  SLOT_LENGTH_MINUTES,
+  SLOT_LENGTH_OPTIONS,
 } = require("../Utils/ordering/counterState");
 const Schema = mongoose.Schema;
 
@@ -39,7 +41,13 @@ const counterSchema = new Schema(
     tableSectionName: { type: String },
     openingHours: { type: [openingDaySchema], default: [] },
     prepTimeMinutes: { type: Number, default: DEFAULT_PREP_TIME_MINUTES },
-    // Empty = no limit per 15-minute pickup slot.
+    // Length of one pickup slot: 15, 10 or 5 minutes.
+    slotLengthMinutes: {
+      type: Number,
+      enum: SLOT_LENGTH_OPTIONS,
+      default: SLOT_LENGTH_MINUTES,
+    },
+    // Empty = no limit per pickup slot.
     ordersPerSlot: { type: Number, default: null },
     pause: {
       kind: { type: String, enum: [...Object.values(PAUSE_KINDS), null] },

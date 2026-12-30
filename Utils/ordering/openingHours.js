@@ -8,6 +8,7 @@ const {
   MAX_BLOCKS_PER_DAY,
   DEFAULT_PREP_TIME_MINUTES,
   SLOT_LENGTH_MINUTES,
+  SLOT_LENGTH_OPTIONS,
 } = require("./counterState");
 
 const MAX_PREP_TIME_MINUTES = 120;
@@ -135,9 +136,30 @@ const normalizePrepTime = (input) => {
   return { value: prep, errors: [] };
 };
 
+// Slot length (15 / 10 / 5 min). Missing keeps `current`.
+const normalizeSlotLength = (input, current = SLOT_LENGTH_MINUTES) => {
+  if (input === undefined || input === null || input === "") {
+    return { value: current ?? SLOT_LENGTH_MINUTES, errors: [] };
+  }
+  const minutes = Number(input);
+  if (!SLOT_LENGTH_OPTIONS.includes(minutes)) {
+    return {
+      value: current ?? SLOT_LENGTH_MINUTES,
+      errors: [
+        {
+          key: "HOURS_INVALID_SLOT_LENGTH",
+          params: { options: SLOT_LENGTH_OPTIONS.join(" / ") },
+        },
+      ],
+    };
+  }
+  return { value: minutes, errors: [] };
+};
+
 module.exports = {
   normalizeOpeningHours,
   normalizePrepTime,
+  normalizeSlotLength,
   emptyWeek,
   MAX_PREP_TIME_MINUTES,
 };

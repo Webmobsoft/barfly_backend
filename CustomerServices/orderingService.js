@@ -21,7 +21,7 @@ const {
 const PAYMENT_PROCESSING_HOLD_MS = 30 * 60 * 1000;
 
 const COUNTER_STATE_FIELDS =
-  "counterName entityId status isSelfPickUp isTableService openingHours prepTimeMinutes ordersPerSlot pause";
+  "counterName entityId status isSelfPickUp isTableService openingHours prepTimeMinutes slotLengthMinutes ordersPerSlot pause";
 
 const getEntityTimezone = async (entityId) => {
   const entity = await EntityDetails.findById(entityId, { timezone: 1 }).lean();

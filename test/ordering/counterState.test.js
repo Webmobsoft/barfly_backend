@@ -385,3 +385,52 @@ test("DST days: a block over the changed hour runs by real time", () => {
   const late = getCounterState({ counter, now: at("03:30", MAR_28), timezone: TZ });
   assert.equal(late.state, COUNTER_STATES.OPEN);
 });
+
+test("slot length: the counter's 10 or 5 minutes, 15 by default", () => {
+  const block = { ...LUNCH, mode: "preorder", orderCutoff: "11:00" };
+  const fifteen = getAvailableSlots({ counter: counterWith(block), now: at("08:00"), timezone: TZ });
+  assert.equal(fifteen.length, 8);
+
+  const ten = getAvailableSlots({
+    counter: counterWith(block, { slotLengthMinutes: 10 }),
+    now: at("08:00"),
+    timezone: TZ,
+  });
+  assert.equal(ten.length, 12);
+  assert.equal(ten[1].start.getTime(), at("11:40").getTime());
+  assert.equal(ten[0].end.getTime(), at("11:40").getTime());
+  assert.equal(ten[11].end.getTime(), at("13:30").getTime());
+
+  const five = getAvailableSlots({
+    counter: counterWith(block, { slotLengthMinutes: 5 }),
+    now: at("08:00"),
+    timezone: TZ,
+  });
+  assert.equal(five.length, 24);
+  assert.equal(five[1].start.getTime(), at("11:35").getTime());
+
+  // An unknown value falls back to 15.
+  const odd = getAvailableSlots({
+    counter: counterWith(block, { slotLengthMinutes: 7 }),
+    now: at("08:00"),
+    timezone: TZ,
+  });
+  assert.equal(odd.length, 8);
+  assert.equal(
+    getCounterState({ counter: counterWith(block, { slotLengthMinutes: 5 }), now: at("08:00"), timezone: TZ })
+      .slotLengthMinutes,
+    5,
+  );
+});
+
+test("slot length: prep time and capacity work on 5-minute slots", () => {
+  const counter = counterWith(
+    { ...LUNCH, mode: "both" },
+    { slotLengthMinutes: 5, ordersPerSlot: 1 },
+  );
+  const bookedCounts = new Map([[at("12:10").getTime(), 1]]);
+  const slots = getAvailableSlots({ counter, now: at("12:00"), timezone: TZ, bookedCounts });
+  // 12:00 + 10 min prep → first slot 12:10, which is full → 12:15.
+  assert.equal(slots[0].start.getTime(), at("12:15").getTime());
+  assert.equal(slots[0].end.getTime(), at("12:20").getTime());
+});

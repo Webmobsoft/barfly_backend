@@ -186,6 +186,9 @@ const unProtectedApis = {
   "/api/owner/auth/reset-password": true,
   "/api/customer/auth/check-and-generate-countR-tag": true,
   "/api/customer/auth/countag-available": true, // live check, sign-up (1.0.3)
+  "/api/customer/auth/email-available": true, // sign-up screen 1 (1.0.3)
+  "/api/customer/auth/apple": true, // Sign in with Apple (1.0.3)
+  "/api/customer/auth/social-register": true, // Apple path, screen 3
 
   "/api/customer/entities/get-menu-category-items": true,
   "/api/customer/entities/recommended-items": true,
