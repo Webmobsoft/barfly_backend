@@ -23,6 +23,8 @@ const itemSchema = new Schema(
     unit: { type: String, enum: Object.values(UNIT_TYPE) },
     nutritionType: { type: String, enum: Object.values(NUTRITION_TYPE) },
     isVegan: { type: Boolean, default: false },
+    // Keys from Utils/allergens.js (the 14 declarable allergens).
+    allergens: { type: [String], default: [] },
     isAlcohol18: { type: Boolean, default: false },
     isAlcohol16: { type: Boolean, default: false },
     itemName: { type: String, required: true },

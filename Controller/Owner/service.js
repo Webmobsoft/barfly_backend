@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { normalizeAllergens } = require("../../Utils/allergens");
 const { refreshEntityGeo } = require("../../Utils/geocode");
 const bcrypt = require("bcrypt");
 const Event = require("../../Models/Event");
@@ -589,6 +590,7 @@ module.exports.createMenuItem = async (req) => {
       // menuCategoryIds,
       quantity,
       isVegan,
+      allergens,
       unit,
       nutritionType,
       counterIds,
@@ -679,6 +681,7 @@ module.exports.createMenuItem = async (req) => {
         counterId: category.counterId, // If your MenuCategory has counterId, else you can remove this line
         image: fileName,
         isVegan,
+        allergens: normalizeAllergens(allergens) ?? [],
         isAlcohol18,
         isAlcohol16,
         unit,
@@ -785,6 +788,7 @@ module.exports.updateMenuItem = async (req) => {
       isAlcohol18,
       isAlcohol16,
       isVegan,
+      allergens,
       removeImage,
     },
   } = req;
@@ -838,6 +842,7 @@ module.exports.updateMenuItem = async (req) => {
       isAlcohol18,
       isAlcohol16,
       isVegan,
+      allergens,
       removeImage,
     ].every((value) => value === undefined);
 
@@ -957,6 +962,7 @@ module.exports.updateMenuItem = async (req) => {
             counterId: newCat.counterId,
             image: fileName ?? referenceItem.image ?? "",
             isVegan: isVegan ?? referenceItem.isVegan ?? false,
+            allergens: normalizeAllergens(allergens) ?? referenceItem.allergens ?? [],
             isAlcohol18: isAlcohol18 ?? referenceItem.isAlcohol18 ?? false,
             isAlcohol16: isAlcohol16 ?? referenceItem.isAlcohol16 ?? false,
             unit: unit ?? referenceItem.unit,
@@ -1024,6 +1030,7 @@ module.exports.updateMenuItem = async (req) => {
       if (isAlcohol18 !== undefined) item.isAlcohol18 = isAlcohol18;
       if (isAlcohol16 !== undefined) item.isAlcohol16 = isAlcohol16;
       if (isVegan !== undefined) item.isVegan = isVegan;
+      if (allergens !== undefined) item.allergens = normalizeAllergens(allergens);
 
       await item.save();
       io.to(item.entityId.toString()).emit("menuItemUpdated", item);
@@ -1119,6 +1126,7 @@ module.exports.updateMenuItem = async (req) => {
       if (isAlcohol18 !== undefined) item.isAlcohol18 = isAlcohol18;
       if (isAlcohol16 !== undefined) item.isAlcohol16 = isAlcohol16;
       if (isVegan !== undefined) item.isVegan = isVegan;
+      if (allergens !== undefined) item.allergens = normalizeAllergens(allergens);
 
       await item.save();
       io.to(item.entityId.toString()).emit("menuItemUpdated", item);
