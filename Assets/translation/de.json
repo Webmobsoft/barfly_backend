@@ -680,5 +680,9 @@
   "BOARD_FETCH_SUCCESS": "Bestellübersicht erfolgreich geladen.",
   "BOARD_FETCH_ERROR": "Die Bestellübersicht konnte nicht geladen werden.",
   "BOARD_STATUS_INVALID": "Status muss live oder ready sein.",
-  "BOARD_COUNTER_NOT_FOUND": "Counter nicht gefunden."
+  "BOARD_COUNTER_NOT_FOUND": "Counter nicht gefunden.",
+  "PUSH_READY_REMINDER_TITLE": "Deine Bestellung wartet auf dich",
+  "PUSH_READY_REMINDER_BODY": "Bestellung {{orderNo}} ist seit 5 Minuten bereit zur Abholung.",
+  "PUSH_SLOT_REMINDER_TITLE": "Deine Abholzeit ist bald",
+  "PUSH_SLOT_REMINDER_BODY": "Deine Abholzeit für Bestellung {{orderNo}} beginnt in 15 Minuten."
 }

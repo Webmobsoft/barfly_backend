@@ -1,3 +1,4 @@
+const { venueWeekday, guestOpeningHours, uniqueDishes } = require("../../Utils/guestMenu");
 const mongoose = require("mongoose");
 const crypto = require("crypto");
 const bcrypt = require("bcrypt");
@@ -524,6 +525,8 @@ module.exports.counterList = async (req) => {
         isLive: orderingState.acceptsAsap || orderingState.acceptsSlots,
         eventId: null,
         orderingState,
+        openingHours: guestOpeningHours(counter.openingHours),
+        today: venueWeekday(now, timezone),
       };
     })
     .sort((a, b) => b.isLive - a.isLive);
@@ -680,20 +683,14 @@ module.exports.getRecommendedItems = async (req) => {
       (a.menuCategoryId?.sortIndex || 0) - (b.menuCategoryId?.sortIndex || 0)
   );
 
-  const counterItemMap = new Map();
-
-  allItems.forEach((item) => {
-    if (item.menuCategoryId && item.menuCategoryId.counterId == counterId) {
-      item.image = generatePresignedUrl(item.image);
-      const counterKey = `${item.counterId}_${item.itemName}`;
-
-      if (!counterItemMap.has(counterKey)) {
-        counterItemMap.set(counterKey, item);
-      }
-    }
+  const dishes = uniqueDishes(
+    allItems.filter((item) => item.menuCategoryId?.counterId == counterId),
+  );
+  dishes.forEach((item) => {
+    item.image = generatePresignedUrl(item.image);
   });
 
-  return attachExtrasLists(entityId, [...counterItemMap.values()]);
+  return attachExtrasLists(entityId, dishes);
 };
 
 module.exports.addExistingItemToMenu = async (req) => {

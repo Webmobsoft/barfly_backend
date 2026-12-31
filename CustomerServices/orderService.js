@@ -283,6 +283,7 @@ const createOrder = async (req, session) => {
       pickupMode,
       pickupSlotStart: slotStart,
       pickupSlotLength: slotStart ? getSlotLength(counter) : undefined,
+      language: getLanguageFromRequest(req),
       walleeTransactionId: walleeTransactionId
         ? Number(walleeTransactionId)
         : undefined,
@@ -488,9 +489,15 @@ const updateStatusOfOrder = async (req) => {
     });
   }
 
+  const statusTimes = {};
+  if (status === ORDER_STATUS.READY && !order.readyAt) {
+    statusTimes.readyAt = new Date();
+  }
+  if (status === ORDER_STATUS.COMPLETED) statusTimes.completedAt = new Date();
+
   const updatedOrder = await Order.findOneAndUpdate(
     { _id: orderId },
-    { $set: { status } },
+    { $set: { status, ...statusTimes } },
     { new: true },
   ).populate("userId");
 

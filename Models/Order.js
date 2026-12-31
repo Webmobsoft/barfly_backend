@@ -77,6 +77,14 @@ const orderSchme = new Schema(
     pickupMode: { type: String, enum: ["asap", "slot"], default: "asap" },
     pickupSlotStart: { type: Date },
     pickupSlotLength: { type: Number },
+    // The guest's app language when ordering, for pushes sent later.
+    language: { type: String },
+    // First time on Ready / on Completed.
+    readyAt: { type: Date },
+    completedAt: { type: Date },
+    // Reminder pushes already sent (Utils/orderReminders.js), one of each.
+    readyReminderAt: { type: Date },
+    slotReminderAt: { type: Date },
     // Guest's countag at order time, shown on the restaurant's ticket.
     countrTag: { type: String },
   },
@@ -85,6 +93,9 @@ const orderSchme = new Schema(
 
 orderSchme.index({ counterId: 1, pickupSlotStart: 1, status: 1 });
 orderSchme.index({ entityId: 1, tokenNumber: -1 });
+// The minute check for reminders.
+orderSchme.index({ status: 1, readyAt: 1 });
+orderSchme.index({ status: 1, pickupSlotStart: 1 });
 // Guest order lists (live orders, yearly counts) and the create-order
 // idempotency lookup by Wallee transaction.
 orderSchme.index({ userId: 1, status: 1, updatedAt: -1 });

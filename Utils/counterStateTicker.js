@@ -11,6 +11,7 @@ const Counter = require("../Models/Counter");
 const EntityDetails = require("../Models/EntityDetails");
 const redisClient = require("../redis");
 const { STATUS } = require("./globalConstants");
+const { runOrderReminders } = require("./orderReminders");
 const { getCounterState, resolveTimezone } = require("./ordering");
 const {
   COUNTER_STATE_FIELDS,
@@ -97,7 +98,16 @@ const startCounterStateTicker = async () => {
     console.error("Counter state ticker queue error:", error.message),
   );
   queue.process(async (job) => {
-    const changed = await runCounterStateTick();
+    // A failure in one must not stop the other.
+    const [states, reminders] = await Promise.allSettled([
+      runCounterStateTick(),
+      runOrderReminders(),
+    ]);
+    if (reminders.status === "rejected") {
+      console.error("Order reminders failed:", reminders.reason);
+    }
+    if (states.status === "rejected") throw states.reason;
+    const changed = states.value;
     return { changed: changed.length };
   });
   try {

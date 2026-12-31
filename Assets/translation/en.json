@@ -680,5 +680,9 @@
   "BOARD_FETCH_SUCCESS": "Order board fetched successfully.",
   "BOARD_FETCH_ERROR": "Could not load the order board.",
   "BOARD_STATUS_INVALID": "Status must be live or ready.",
-  "BOARD_COUNTER_NOT_FOUND": "Counter not found."
+  "BOARD_COUNTER_NOT_FOUND": "Counter not found.",
+  "PUSH_READY_REMINDER_TITLE": "Your order is waiting for you",
+  "PUSH_READY_REMINDER_BODY": "Order {{orderNo}} has been ready for pickup for 5 minutes.",
+  "PUSH_SLOT_REMINDER_TITLE": "Your pickup time is coming up",
+  "PUSH_SLOT_REMINDER_BODY": "Your pickup slot for order {{orderNo}} starts in 15 minutes."
 }
