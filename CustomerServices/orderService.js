@@ -433,6 +433,7 @@ const createOfflineOrder = async (req) => {
     entityId: entityId,
     orders: { ...offlineOrderObj, finalAmount: amount },
     mode: "Offline",
+    language: lang,
   });
   return offlineOrderObj;
 };

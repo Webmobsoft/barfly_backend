@@ -1,13 +1,4 @@
-const {
-  RECEIPT_TIMEZONE,
-  RECEIPT_LOCALE,
-} = require("../Utils/globalConstants");
-
-const PDF_LAYOUT = {
-  leftMargin: 25,
-  rightMargin: 20,
-  topMargin: 30,
-};
+const { RECEIPT_TIMEZONE } = require("../Utils/globalConstants");
 
 // Validate a client-supplied IANA timezone. An invalid value would make
 // toLocaleString/toLocaleDateString throw, so fall back to RECEIPT_TIMEZONE
@@ -20,21 +11,6 @@ const resolveTimeZone = (tz) => {
   } catch {
     return RECEIPT_TIMEZONE;
   }
-};
-
-// Format a date as DD.MM.YYYY in the given timezone (defaults to Swiss time).
-// Dates are rendered server-side (UTC in prod), so without an explicit timezone
-// a date near midnight could be off by a day. Falls back to now for
-// missing/invalid dates, and to RECEIPT_TIMEZONE for missing/invalid timezones.
-const formatDateDDMMYYYY = (d, timeZone) => {
-  const parsed = new Date(d || Date.now());
-  const date = isNaN(parsed.getTime()) ? new Date() : parsed;
-  return date.toLocaleDateString(RECEIPT_LOCALE, {
-    timeZone: resolveTimeZone(timeZone),
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
 };
 
 // Month-name lookup for the legacy "dd MMM, yyyy" format. Includes English and
@@ -69,16 +45,6 @@ const parseCalendarParts = (input) => {
     return { year: dt.getFullYear(), month: dt.getMonth() + 1, day: dt.getDate() };
   }
   return null;
-};
-
-// Format a picked calendar date verbatim as DD.MM.YYYY — NO timezone conversion.
-// Use for user-selected range dates (fromDate/toDate): they're calendar values,
-// not instants, so converting them through a timezone could shift the shown day.
-// Accepts ISO, legacy "dd MMM, yyyy" (EN/DE), or a Date. Empty string if unparseable.
-const formatCalendarDDMMYYYY = (input) => {
-  const p = parseCalendarParts(input);
-  if (!p) return "";
-  return `${String(p.day).padStart(2, "0")}.${String(p.month).padStart(2, "0")}.${p.year}`;
 };
 
 // Offset (ms) of `timeZone` from UTC at the given instant — DST-aware.
@@ -137,103 +103,111 @@ const getZonedDateRange = (fromDate, toDate, timeZone) => {
   return { start, end, timeZone: tz };
 };
 
-const registerFonts = (doc) => {
-  doc.registerFont(
-    "Helveticaneue-Light",
-    "Assets/fonts/HelveticaNeueLight.otf"
-  );
-  doc.registerFont(
-    "Helveticaneue-Medium",
-    "Assets/fonts/HelveticaNeueMedium.otf"
-  );
-  doc.registerFont(
-    "Helveticaneue-Regular",
-    "Assets/fonts/HelveticaNeue Regular.ttf"
-  );
+// ── Text on receipts and reports, as in the client's design of 13 Dec 2026 ──
+
+const PDF_LANGUAGES = ["de", "en"];
+
+/** "de-CH" → "de"; anything we have no translation for → "en". */
+const pdfLanguage = (language) => {
+  const primary = String(language || "").toLowerCase().split(/[-_]/)[0];
+  return PDF_LANGUAGES.includes(primary) ? primary : "en";
 };
 
-const createPdfHelpers = (doc) => {
-  const pageWidth = doc.page.width;
-  const pageHeight = doc.page.height;
-  const { leftMargin, rightMargin, topMargin } = PDF_LAYOUT;
-  const footerY = pageHeight - 50;
+const MONTHS_EN = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const pad2 = (n) => String(n).padStart(2, "0");
 
-  const drawFooterDivider = () => {
-    doc
-      .moveTo(leftMargin + 12, footerY)
-      .lineTo(pageWidth - rightMargin - 40, footerY)
-      .lineWidth(0.5)
-      .strokeColor("#888888")
-      .stroke();
-  };
-
-  const checkPageBreak = (spaceNeeded = 40) => {
-    if (doc.y + spaceNeeded > footerY) {
-      doc.addPage();
-    }
-  };
-
-  const drawHeader = (logoPath) => {
-    doc.image(logoPath, leftMargin, topMargin, { width: 250, height: 70 });
-    doc
-      .fontSize(12)
-      .font("Helvetica-Bold")
-      .text(
-        "countr app",
-        pageWidth - leftMargin - rightMargin - 130,
-        topMargin + 25
-      )
-      .fontSize(11)
-      .font("Helveticaneue-Light")
-      .text(
-        "www.countr-app.ch",
-        pageWidth - leftMargin - rightMargin - 130,
-        topMargin + 42
-      )
-      .text(
-        "info@countr-app.ch",
-        pageWidth - leftMargin - rightMargin - 130,
-        topMargin + 56
-      );
-  };
-
-  const drawFooter = (pageNum, footerLabel) => {
-    drawFooterDivider();
-    doc
-      .fontSize(10)
-      .font("Helveticaneue-Light")
-      .fillColor("#888888")
-      .text(
-        `${footerLabel} ${new Date().getFullYear()}`,
-        leftMargin + 12,
-        pageHeight - 30
-      )
-      .text(`Page ${pageNum}`, pageWidth - rightMargin - 200, pageHeight - 30)
-      .fillColor("#000000");
-    doc.y = topMargin + 90;
-  };
-
+/** Date and time parts of an instant in a timezone. */
+const zonedParts = (instant, timeZone) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: resolveTimeZone(timeZone),
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+      .formatToParts(instant)
+      .map((p) => [p.type, p.value]),
+  );
   return {
-    pageWidth,
-    pageHeight,
-    footerY,
-    leftMargin,
-    rightMargin,
-    topMargin,
-    drawFooterDivider,
-    checkPageBreak,
-    drawHeader,
-    drawFooter,
+    year: +parts.year,
+    month: +parts.month,
+    day: +parts.day,
+    time: `${parts.hour}:${parts.minute}`,
   };
 };
+
+/** { year, month, day } → "10.12.2026" / "Dec 10, 2026". */
+const formatDay = ({ year, month, day }, lang) =>
+  lang === "de"
+    ? `${pad2(day)}.${pad2(month)}.${year}`
+    : `${MONTHS_EN[month - 1]} ${day}, ${year}`;
+
+/** "10.12.2026 um 15:31 Uhr" / "Dec 10, 2026 at 15:31". */
+const formatDayTime = (instant, timeZone, lang) => {
+  const p = zonedParts(instant, timeZone);
+  return lang === "de"
+    ? `${formatDay(p, lang)} um ${p.time} Uhr`
+    : `${formatDay(p, lang)} at ${p.time}`;
+};
+
+/** "01.12. – 11.12.2026" / "Dec 1 – Dec 11, 2026"; the first year is only
+ * written when it differs. */
+const formatDayRange = (from, to, lang) => {
+  const last = formatDay(to, lang);
+  const first = formatDay(from, lang);
+  if (first === last) return last;
+  if (from.year !== to.year) return `${first} – ${last}`;
+  return lang === "de"
+    ? `${pad2(from.day)}.${pad2(from.month)}. – ${last}`
+    : `${MONTHS_EN[from.month - 1]} ${from.day} – ${last}`;
+};
+
+/** Calendar days from `from` to `to`, both counted. */
+const countDays = (from, to) =>
+  Math.round(
+    (Date.UTC(to.year, to.month - 1, to.day) -
+      Date.UTC(from.year, from.month - 1, from.day)) /
+      86400000,
+  ) + 1;
+
+const money = (amount) => (Number(amount) || 0).toFixed(2);
+
+/** One line of printable text: no line breaks, and no emoji, which the PDF
+ * font cannot draw. */
+const cleanText = (value) =>
+  String(value ?? "")
+    .normalize("NFC")
+    .replace(/[\p{Emoji_Presentation}\u{1F000}-\u{1FAFF}\u200D\uFE0E\uFE0F]/gu, "")
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .trim();
+
+/** "Street 1 · 8001 Zürich", without the parts that are missing. */
+const addressLine = (entity) =>
+  [
+    [entity?.location, entity?.buildingName],
+    [entity?.zipcode, entity?.city],
+  ]
+    .map((parts) => parts.map(cleanText).filter(Boolean).join(" "))
+    .filter(Boolean)
+    .join(" · ");
 
 module.exports = {
-  PDF_LAYOUT,
-  formatDateDDMMYYYY,
-  formatCalendarDDMMYYYY,
   resolveTimeZone,
   parseCalendarParts,
   getZonedDateRange,
-  registerFonts,
-  createPdfHelpers,
+  pdfLanguage,
+  zonedParts,
+  formatDay,
+  formatDayTime,
+  formatDayRange,
+  countDays,
+  money,
+  cleanText,
+  addressLine,
 };
