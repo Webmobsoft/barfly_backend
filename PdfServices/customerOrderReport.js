@@ -1,4 +1,7 @@
+const mongoose = require("mongoose");
 const User = require("../Models/User");
+const Order = require("../Models/Order");
+const { ORDER_STATUS } = require("../Utils/globalConstants");
 const EntityDetails = require("../Models/EntityDetails");
 const CustomerOrderReport = require("../Models/CustomerOrderReport");
 const ItemDetails = require("../Models/ItemDetails");
@@ -27,6 +30,33 @@ const loadMissingItems = async (order) => {
     console.error("Error fetching item details:", error);
     return {};
   }
+};
+
+/** The receipt PDF of one of the guest's own orders, for «Beleg teilen» in
+ * the app. Null if the order is not theirs or was cancelled (a cancelled
+ * order has no design; the app then builds its own). */
+const buildOwnReceipt = async ({ orderId, userId, language }) => {
+  if (!mongoose.isValidObjectId(orderId)) return null;
+  const order = await Order.findOne({ _id: orderId, userId })
+    .populate("counterId", "counterName")
+    .lean();
+  if (!order || order.status === ORDER_STATUS.CANCELLED) return null;
+  const [user, entity, itemsById] = await Promise.all([
+    User.findById(userId).select("email").lean(),
+    EntityDetails.findById(order.entityId).lean(),
+    loadMissingItems(order),
+  ]);
+  return renderReceipt(
+    buildReceiptModel({
+      // Shared in the language the app is set to now.
+      order: { ...order, language: language || order.language },
+      entity,
+      customerEmail: user?.email,
+      mode: "Online",
+      language,
+      itemsById,
+    })
+  );
 };
 
 /** Creates the receipt of an order, stores it and mails it to the account.
@@ -94,4 +124,4 @@ const genrateCustomerOrderReport = async (req) => {
   }
 };
 
-module.exports = { genrateCustomerOrderReport };
+module.exports = { buildOwnReceipt, genrateCustomerOrderReport };

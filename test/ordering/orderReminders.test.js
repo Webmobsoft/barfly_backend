@@ -31,3 +31,9 @@ test("slot reminder: 15 minutes before, once, not when ordered at the last minut
   assert.equal(dueReminder({ ...slot({ pickupSlotStart: min(14) }), status: "Cancelled" }, now), null);
   assert.equal(dueReminder(slot({}), now), null);
 });
+
+test("slot reminder also when the order is ready before its slot", () => {
+  assert.equal(dueReminder(ready({ readyAt: min(-10), pickupSlotStart: min(14) }), now), "slot");
+  assert.equal(dueReminder(ready({ readyAt: min(-10), pickupSlotStart: min(14), slotReminderAt: min(-1) }), now), null);
+  assert.equal(dueReminder(ready({ readyAt: min(-10), pickupSlotStart: min(16) }), now), null);
+});

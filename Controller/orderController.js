@@ -26,6 +26,7 @@ const { emitOrderUpdated } = require("../CustomerServices/orderingService");
 const { getBoard } = require("../CustomerServices/boardService");
 const { t, getLanguageFromRequest } = require("../Utils/translator");
 
+const { buildOwnReceipt } = require("../PdfServices/customerOrderReport");
 const verifyToken = require("../Utils/verifyToken");
 const { orderSocket } = require("../server");
 const { io } = require("../app");
@@ -300,6 +301,29 @@ router.get("/get-past-ticket-years-customer", async (req, res) => {
     return res.status(error.status || STATUS_CODES.SERVER_ERROR).json({
       message: error.message || t("ORDER_FETCH_ERROR", lang),
     });
+  }
+});
+
+// The guest's own receipt as a PDF («Beleg teilen»).
+router.get("/receipt-pdf", async (req, res) => {
+  const lang = getLanguageFromRequest(req);
+  try {
+    const pdf = await buildOwnReceipt({
+      orderId: req.query.orderId,
+      userId: req.userId,
+      language: lang,
+    });
+    if (!pdf) {
+      return res
+        .status(STATUS_CODES.NOT_FOUND)
+        .json({ message: t("ORDER_NOT_FOUND", lang) });
+    }
+    return res.type("application/pdf").send(pdf);
+  } catch (error) {
+    console.error("Error while creating the receipt", error);
+    return res
+      .status(STATUS_CODES.SERVER_ERROR)
+      .json({ message: t("ORDER_FETCH_ERROR", lang) });
   }
 });
 

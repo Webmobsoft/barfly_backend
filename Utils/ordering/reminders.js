@@ -13,7 +13,8 @@ const dueReminder = (order, now) => {
   const at = now.getTime();
   const slot = order.pickupSlotStart ? order.pickupSlotStart.getTime() : null;
 
-  if (order.status === ORDER_STATUS.READY) {
+  const early = order.status === ORDER_STATUS.READY && slot && at < slot;
+  if (order.status === ORDER_STATUS.READY && !early) {
     if (!order.readyAt || order.readyReminderAt) return null;
     // Ready before the booked slot: the guest is not late yet, so the five
     // minutes count from the start of the slot.
@@ -22,7 +23,8 @@ const dueReminder = (order, now) => {
     return waited >= READY_AFTER && waited < READY_AFTER + GRACE ? "ready" : null;
   }
 
-  if (![ORDER_STATUS.WAITING, ORDER_STATUS.IN_PROGRESS].includes(order.status)) {
+  // Also when the order is ready before its slot starts.
+  if (!early && ![ORDER_STATUS.WAITING, ORDER_STATUS.IN_PROGRESS].includes(order.status)) {
     return null;
   }
   if (!slot || order.slotReminderAt) return null;

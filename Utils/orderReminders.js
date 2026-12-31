@@ -26,7 +26,7 @@ const runOrderReminders = async ({
           readyReminderAt: { $exists: false },
         },
         {
-          status: { $in: [ORDER_STATUS.WAITING, ORDER_STATUS.IN_PROGRESS] },
+          status: { $in: [ORDER_STATUS.WAITING, ORDER_STATUS.IN_PROGRESS, ORDER_STATUS.READY] },
           pickupSlotStart: { $gt: now, $lte: new Date(at + SLOT_BEFORE) },
           slotReminderAt: { $exists: false },
         },

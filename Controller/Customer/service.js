@@ -600,8 +600,10 @@ const attachExtrasLists = async (entityId, items) => {
         _id: list._id,
         name: list.name,
         extras: (list.extras || []).filter((extra) => extra.available !== false),
+        // Separate, so older app versions do not offer them.
+        soldOut: (list.extras || []).filter((extra) => extra.available === false),
       }))
-      .filter((list) => list.extras.length > 0),
+      .filter((list) => list.extras.length + list.soldOut.length > 0),
   }));
 };
 
