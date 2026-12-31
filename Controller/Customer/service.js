@@ -1575,7 +1575,13 @@ module.exports.getTablesUserSide = async (req) => {
 };
 
 module.exports.fetchNotificationSettings = async (req) => {
-  return notificationSettings.findOne({ userId: req.userId });
+  // Accounts without saved settings get the defaults (orders and receipts on,
+  // advertising off); the app would otherwise show every switch as off.
+  return notificationSettings.findOneAndUpdate(
+    { userId: req.userId },
+    { $setOnInsert: { userId: req.userId } },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
 };
 
 module.exports.updateNotificationSettings = async (req) => {
@@ -1598,7 +1604,7 @@ module.exports.updateNotificationSettings = async (req) => {
   await notificationSettings.updateOne(
     { userId: req.userId },
     { $set: updatedValue },
-    { upsert: true }
+    { upsert: true, setDefaultsOnInsert: true }
   );
   return;
 };

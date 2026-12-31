@@ -93,7 +93,7 @@ const createCustomer = async (
     userId: userObj._id,
     isEmailOn: true,
     isPushOn: true,
-    isPromotionalOn: true,
+    isPromotionalOn: false, // advertising only with active consent
   });
 
   // Welcome email (registration succeeds even if it fails).
