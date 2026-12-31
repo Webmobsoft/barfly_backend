@@ -45,4 +45,22 @@ const normalizeAllergens = (raw) => {
   return ALLERGENS.filter((key) => wanted.has(key));
 };
 
-module.exports = { ALLERGENS, normalizeAllergens };
+/**
+ * The three cases an item can be in (client feedback 3, 9 Dec 2026):
+ * allergens listed; `allergenFree` = the venue states that none of the 14 is
+ * in it; neither = no information, the guest is asked to contact the venue.
+ * A listed allergen always wins over `allergenFree`.
+ * @param sent what the form sent; missing fields keep the current value
+ * @param current the stored item, if there is one
+ */
+const resolveAllergens = (sent, current = {}) => {
+  const allergens =
+    normalizeAllergens(sent.allergens) ?? [...(current?.allergens ?? [])];
+  const free =
+    sent.allergenFree === undefined
+      ? current?.allergenFree === true
+      : String(sent.allergenFree) === "true";
+  return { allergens, allergenFree: free && allergens.length === 0 };
+};
+
+module.exports = { ALLERGENS, normalizeAllergens, resolveAllergens };

@@ -25,6 +25,8 @@ const itemSchema = new Schema(
     isVegan: { type: Boolean, default: false },
     // Keys from Utils/allergens.js (the 14 declarable allergens).
     allergens: { type: [String], default: [] },
+    // The venue states: none of the 14. False with no allergens = no information.
+    allergenFree: { type: Boolean, default: false },
     isAlcohol18: { type: Boolean, default: false },
     isAlcohol16: { type: Boolean, default: false },
     itemName: { type: String, required: true },
